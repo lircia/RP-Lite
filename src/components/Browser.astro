@@ -1,0 +1,344 @@
+---
+import SiteShell from "../layouts/SiteShell.astro";
+
+import { allItems, listItems, publicItem } from "@lib/pseudo";
+import { getEnv } from "@lib/cloudflare";
+import { languages } from "@lib/locales";
+import { displayPath, visitorUrl } from "@lib/mount-path";
+
+interface Props {
+  currentPath?: string;
+  initial?: ReturnType<typeof listItems>["items"] | ReturnType<typeof publicItem>;
+  proxy?: boolean;
+}
+const env = await getEnv(Astro);
+const { currentPath = "/root", initial = listItems(await allItems(env), "/root", "", env.Proxy).items, proxy = env.Proxy } = Astro.props;
+const segments = displayPath(currentPath).split("/").filter(Boolean);
+const crumbs = segments.map((part, index) => ({
+  text: "/" + part,
+  href: visitorUrl("/root/" + segments.slice(0, index + 1).join("/")),
+  current: index === segments.length - 1
+}));
+---
+
+<SiteShell title={env.T} icon={env.I} showDisclaimer={currentPath === "/root"}>
+  <main id="browser" data-path={currentPath} data-initial={JSON.stringify(initial)} data-proxy={String(proxy)}>
+    <header class="topbar">
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a class="brand" href="/" aria-current={crumbs.length ? undefined : "page"}>{env.LT}</a>
+        {crumbs.map(({ text, href, current }) => current
+          ? <span class="path-suffix" aria-current="page" title={text}>{text}</span>
+          : <a class="path-suffix" href={href} title={text}>{text}</a>)}
+      </nav>
+      <form id="searchForm" role="search">
+        <label class="sr-only" for="searchInput" data-i18n="search">Search</label>
+        <input id="searchInput" name="q" type="search" autocomplete="off" placeholder="Search" data-i18n-placeholder="search" />
+      </form>
+      <select id="language" aria-label="Language">
+        {languages.map(({ code, label }) => <option value={code}>{label}</option>)}
+      </select>
+    </header>
+
+    <section id="directoryView" class="content" hidden>
+      <div class="list-head">
+        <span data-i18n="file">File</span>
+        <span data-i18n="updated">Updated</span>
+        <span class="align-end" data-i18n="size">Size</span>
+        <span aria-hidden="true"></span>
+      </div>
+      <div id="rows" aria-live="polite"></div>
+      <p id="empty" class="empty" data-i18n="empty" hidden>This folder is empty</p>
+    </section>
+
+    <section id="mediaView" class="player-page" hidden>
+      <div class="player-stage">
+        <video id="nativeVideo" controls playsinline preload="metadata" hidden></video>
+        <movi-player id="moviVideo" controls playsinline preload="metadata" fallback="native" theme="light"
+          themecolor="linear-gradient(110deg, #FFFAFA, #F0FFFF) #F0FFFF" fastseek="gestures"
+          controlslist="nocrop noaspect nocenterplay noambient" subtitlesize="0.6"
+          subtitlecolor="#FFFFFF" subtitlebg="0" style="--movi-subtitle-size: 0.6; --movi-menu-scale: 0.9;" hidden></movi-player>
+        <audio id="audioPlayer" controls preload="metadata" hidden></audio>
+        <iframe id="htmlFrame" title="HTML content" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" hidden></iframe>
+      </div>
+      <div class="media-info">
+        <div>
+          <h1 id="mediaTitle"></h1>
+          <p id="mediaMeta"></p>
+        </div>
+        <div class="media-actions">
+          <a id="downloadLink" class="button" href="#" download data-i18n="download">Download</a>
+          <a id="backLink" class="button secondary" href="/" data-i18n="back">Back to library</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="errorView" class="state" hidden>
+      <strong id="errorTitle">Not found</strong>
+      <a href="/" data-i18n="home">Home</a>
+    </section>
+  </main>
+
+  <script>
+    import { setupLanguage } from "@lib/locales";
+    import { parentPath, visitorUrl, type PseudoKind } from "@lib/mount-path";
+    import type { MoviElement } from "movi-player/element";
+    type NodeItem = { name: string; path: string; isDir: boolean; kind?: PseudoKind; updatedAt?: string; size?: number; download?: string };
+    type MediaItem = { name: string; path: string; kind: PseudoKind; url: string; download?: string; sub: boolean; movi: boolean; size?: number; description?: string };
+
+    const page = document.querySelector<HTMLElement>("#browser")!;
+    const currentPath = page.dataset.path || "/root";
+    const initial = JSON.parse(page.dataset.initial || "[]") as NodeItem[] | MediaItem;
+    let subtitleObjectUrl = "";
+    const proxy = page.dataset.proxy === "true";
+
+    const directoryView = document.querySelector<HTMLElement>("#directoryView")!;
+    const mediaView = document.querySelector<HTMLElement>("#mediaView")!;
+    const errorView = document.querySelector<HTMLElement>("#errorView")!;
+    const searchForm = document.querySelector<HTMLFormElement>("#searchForm")!;
+    const searchInput = document.querySelector<HTMLInputElement>("#searchInput")!;
+    const rows = document.querySelector<HTMLElement>("#rows")!;
+    const empty = document.querySelector<HTMLElement>("#empty")!;
+    const nativeVideo = document.querySelector<HTMLVideoElement>("#nativeVideo")!;
+    const moviVideo = document.querySelector("#moviVideo") as MoviElement;
+    const audioPlayer = document.querySelector<HTMLAudioElement>("#audioPlayer")!;
+    const htmlFrame = document.querySelector<HTMLIFrameElement>("#htmlFrame")!;
+    const downloadUrl = (item: { path: string; download?: string }) => item.download || (proxy ? "/api/public/download" + visitorUrl(item.path) : "");
+    let displayed: NodeItem[] = [];
+    const t = setupLanguage(() => {
+      if (!directoryView.hidden) showDirectory(displayed, searchInput.value);
+      if (!Array.isArray(initial)) {
+        const kind = t(initial.kind);
+        document.querySelector("#mediaMeta")!.textContent = initial.size === undefined ? kind : `${kind} · ${formatSize(initial.size)}`;
+      }
+    });
+
+    function formatTime(value?: string) {
+      if (!value) return "-";
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? "-" : new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: "medium", timeStyle: "short" }).format(date);
+    }
+
+    function formatSize(value?: number) {
+      if (!Number.isFinite(value) || Number(value) < 0) return "—";
+      const bytes = Number(value);
+      if (bytes < 1024) return `${bytes} B`;
+      const units = ["KB", "MB", "GB", "TB"];
+      let amount = bytes / 1024;
+      let unit = 0;
+      while (amount >= 1024 && unit < units.length - 1) { amount /= 1024; unit += 1; }
+      return `${amount.toFixed(2)} ${units[unit]}`;
+    }
+
+    function fileIcon(item: NodeItem) {
+      if (item.isDir) return '<svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/></svg>';
+      if (item.kind === "video") return '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="m10 8 6 4-6 4z"/></svg>';
+      if (item.kind === "audio") return '<svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
+      return '<svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z"/><path d="M14 3v5h5M8 13h8M8 17h8"/></svg>';
+    }
+
+    function createRow(item: NodeItem) {
+      const row = document.createElement("div");
+      row.className = "file-row";
+      const name = document.createElement("a");
+      name.className = "file-name";
+      name.href = visitorUrl(item.path);
+      name.title = item.name;
+      const marker = document.createElement("span");
+      marker.className = `marker ${item.isDir ? "folder" : item.kind || "file"}`;
+      marker.setAttribute("aria-hidden", "true");
+      marker.innerHTML = fileIcon(item);
+      const label = document.createElement("span");
+      label.textContent = item.name;
+      name.appendChild(marker);
+      name.appendChild(label);
+
+      const time = document.createElement("time");
+      time.textContent = formatTime(item.updatedAt);
+      if (item.updatedAt) time.dateTime = item.updatedAt;
+      const size = document.createElement("span");
+      size.className = "file-size";
+      size.textContent = item.isDir ? "" : formatSize(item.size);
+      const action = document.createElement("a");
+      action.className = "download-action";
+      action.href = downloadUrl(item);
+      action.download = item.name;
+      action.hidden = item.isDir || item.kind === "html";
+      action.title = `${t("download")} ${item.name}`;
+      action.setAttribute("aria-label", `${t("download")} ${item.name}`);
+      action.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.35 10.04A7.49 7.49 0 0 0 5.02 8.1 5.99 5.99 0 0 0 6 20h13a5 5 0 0 0 .35-9.96ZM13 13h3l-4 4-4-4h3V9h2z"/></svg>';
+      row.appendChild(name);
+      row.appendChild(time);
+      row.appendChild(size);
+      row.appendChild(action);
+      return row;
+    }
+
+    function showDirectory(items: NodeItem[], query = "") {
+      displayed = items;
+      rows.replaceChildren();
+      if (currentPath !== "/root" && !query) {
+        rows.appendChild(createRow({ name: "..", path: parentPath(currentPath), isDir: true }));
+      }
+      for (const item of items) rows.appendChild(createRow(item));
+      empty.hidden = Boolean(items.length);
+      directoryView.hidden = false;
+      errorView.hidden = true;
+    }
+
+    async function showMedia(item: MediaItem) {
+      searchForm.hidden = true;
+      mediaView.hidden = false;
+      document.querySelector("#mediaTitle")!.textContent = item.name;
+      const kind = t(item.kind);
+      document.querySelector("#mediaMeta")!.textContent = item.size === undefined ? kind : `${kind} · ${formatSize(item.size)}`;
+      document.querySelector<HTMLAnchorElement>("#backLink")!.href = visitorUrl(parentPath(item.path));
+      const download = document.querySelector<HTMLAnchorElement>("#downloadLink")!;
+      download.href = downloadUrl(item);
+      download.hidden = item.kind === "html";
+
+      if (item.kind === "html") {
+        htmlFrame.srcdoc = item.description || "";
+        htmlFrame.hidden = false;
+        return;
+      }
+      if (item.kind === "audio") {
+        audioPlayer.src = item.url;
+        audioPlayer.hidden = false;
+        return;
+      }
+      const label = t("subtitleTrack");
+      const useMovi = item.movi;
+      if (useMovi) {
+        await import("movi-player/element");
+        moviVideo.hidden = false;
+        moviVideo.doubletap = true;
+        const style = document.createElement("style");
+        style.textContent = `
+          .movi-subtitle-overlay { --movi-sub-bottom: 2% !important; left: 0 !important; right: 0 !important; padding-inline: 0 !important; text-align: center !important; }
+          .movi-subtitle-anchor, .movi-subtitle-line { display: block !important; text-align: center !important; margin-inline: auto !important; }
+          .movi-subtitle-line { font-family: "Noto Serif JP", "Noto Serif CJK JP", serif !important; }
+          .movi-context-menu-item-audiodevice, .movi-context-menu-divider-audiodevice, .movi-context-menu-submenu-audiodevice { display: none !important; }
+        `;
+        moviVideo.shadowRoot?.appendChild(style);
+        if (item.sub) moviVideo.addEventListener("loadedmetadata", () => { void installSubtitles(); }, { once: true });
+        moviVideo.src = item.url;
+      } else {
+        nativeVideo.src = item.url;
+        nativeVideo.hidden = false;
+        if (item.sub) void installSubtitles();
+      }
+
+      async function installSubtitles() {
+        try {
+          const response = await fetch("/api/public/sub?path=" + encodeURIComponent(item.path));
+          if (!response.ok) return;
+          const raw = await response.text();
+          const { installAss, subtitleToVtt, isAss } = await import("@lib/subtitles");
+          if (isAss(raw) && await installAss(raw, useMovi ? moviVideo : nativeVideo, label).catch(() => false)) return;
+          subtitleObjectUrl = URL.createObjectURL(new Blob([subtitleToVtt(raw)], { type: "text/vtt" }));
+          if (useMovi) {
+            const player = moviVideo.player;
+            player?.addSubtitleTrack({ url: subtitleObjectUrl, lang: "external", label, format: "vtt" });
+            await player?.selectSubtitleLang("external");
+          } else {
+            const track = document.createElement("track");
+            track.kind = "subtitles";
+            track.label = label;
+            track.srclang = document.documentElement.lang;
+            track.src = subtitleObjectUrl;
+            track.default = true;
+            nativeVideo.appendChild(track);
+          }
+        } catch { /* The media remains playable if optional subtitles are unavailable. */ }
+      }
+    }
+
+    function showError() {
+      directoryView.hidden = true;
+      mediaView.hidden = true;
+      errorView.hidden = false;
+    }
+
+    let searchRequest: AbortController | undefined;
+    searchForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      searchRequest?.abort();
+      const request = new AbortController();
+      searchRequest = request;
+      const query = searchInput.value.trim();
+      if (!query && Array.isArray(initial)) return showDirectory(initial);
+      try {
+        const response = await fetch("/api/public/list", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ path: currentPath, q: query }), signal: request.signal
+        });
+        if (!response.ok) throw new Error();
+        const data = await response.json() as { items: NodeItem[] };
+        if (!request.signal.aborted) showDirectory(data.items, query);
+      } catch { if (!request.signal.aborted) showError(); }
+    });
+    window.addEventListener("pagehide", (event) => { if (!event.persisted && subtitleObjectUrl) URL.revokeObjectURL(subtitleObjectUrl); });
+    if (Array.isArray(initial)) showDirectory(initial);
+    else void showMedia(initial).catch(showError);
+  </script>
+
+  <style>
+    :global(html), :global(body) { min-width: 320px; min-height: 100%; margin: 0; background: #3e3e3e; color: #f7f7f7; font-family: Arial, Helvetica, sans-serif; }
+    a { color: inherit; }
+    .topbar { position: sticky; top: 0; z-index: 20; display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 240px) auto; align-items: center; gap: 18px; min-height: 58px; padding: 0 max(24px, calc((100vw - 980px) / 2)); background: #1d1d1d; box-shadow: 0 2px 8px #0005; }
+    .breadcrumbs { display: flex; min-width: 0; align-items: baseline; white-space: nowrap; }
+    .brand { flex: none; margin-right: .3em; color: #fff; font-size: 24px; font-weight: 800; text-decoration: none; }
+    .path-suffix { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #FA8072; font-size: 16px; font-weight: 600; text-decoration: none; }
+    .breadcrumbs a:hover { text-decoration: underline; }
+    .topbar:has(#searchForm[hidden]) { grid-template-columns: minmax(0, 1fr) auto; }
+    #searchForm input, select { height: 34px; border: 0; border-bottom: 1px solid #747474; border-radius: 0; color: #fff; background: transparent; font: inherit; }
+    #searchForm input { width: 100%; padding: 5px 2px; }
+    select { padding: 0 4px; }
+    select option { color: #111; }
+    .content, .player-page { width: min(980px, calc(100% - 32px)); margin: 0 auto; padding: 30px 0 64px; }
+    .list-head, #rows :global(.file-row) { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(170px, .7fr) minmax(92px, .32fr) 34px; gap: 18px; align-items: center; min-height: 50px; padding: 0 9px; }
+    .list-head { min-height: 42px; border-bottom: 1px solid #686868; color: #ddd; font-size: 13px; font-weight: 700; }
+    #rows :global(.file-row) { font-size: 14px; }
+    #rows :global(.file-row:hover), #rows :global(.file-row:focus-within) { background: #363636; }
+    #rows :global(.file-name) { display: flex; min-width: 0; align-items: center; gap: 5px; color: inherit; text-decoration: none; }
+    #rows :global(.file-name > span:last-child) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #rows :global(.marker) { display: grid; flex: 0 0 22px; place-items: center; }
+    #rows :global(.marker svg) { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    #rows :global(time), #rows :global(.file-size) { color: #ededed; font-variant-numeric: tabular-nums; }
+    #rows :global(.file-size) { text-align: right; }
+    .align-end { text-align: right; }
+    #rows :global(.download-action) { display: grid; width: 28px; height: 30px; place-items: center; justify-self: end; color: #fff; text-decoration: none; }
+    #rows :global(.download-action svg) { width: 22px; height: 22px; fill: currentColor; }
+    #rows :global(.download-action:hover) { color: #9bc5ff; }
+    .empty { padding: 44px 9px; color: #bbb; text-align: center; }
+    .player-page { padding-top: 16px; }
+    .player-stage { position: relative; display: grid; place-items: center; width: 100%; min-height: 120px; background: #000; }
+    .player-stage :global(.JASSUB) { z-index: 2; }
+    video, movi-player { display: block; width: 100%; max-height: min(70vh, 720px); aspect-ratio: 16 / 9; background: #000; }
+    .player-stage:has(movi-player:not([hidden])) { border-radius: 9px; overflow: clip; }
+    movi-player { --movi-sub-bottom: 2%; --movi-sub-size-mult: .92; }
+    movi-player::part(progress-handle) { background: #FFFAFA !important; box-shadow: 0 2px 8px #0004, 0 0 0 3px #fffafa4d !important; }
+    audio { width: min(760px, calc(100% - 32px)); margin: 56px 16px; }
+    iframe { width: 100%; min-height: 70vh; border: 0; background: #fff; }
+    #browser :global([hidden]) { display: none !important; }
+    .media-info { display: flex; justify-content: space-between; align-items: center; gap: 22px; padding: 22px 0; border-bottom: 1px solid #666; }
+    .media-info h1 { max-width: 720px; margin: 0 0 7px; overflow-wrap: anywhere; font-size: 18px; }
+    .media-info p { margin: 0; color: #bbb; font-size: 13px; }
+    .media-actions { display: flex; gap: 8px; }
+    .button { display: inline-flex; min-height: 38px; align-items: center; padding: 8px 13px; background: #3979d9; text-decoration: none; white-space: nowrap; }
+    .button.secondary { background: #2a2a2a; border: 1px solid #777; }
+    .state { display: grid; min-height: 70vh; place-content: center; gap: 18px; text-align: center; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    @media (max-width: 800px) {
+      .topbar { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 10px 16px; }
+      .brand { font-size: 19px; }
+      #searchForm { grid-column: 1 / -1; grid-row: 2; }
+      #language { grid-column: 2; grid-row: 1; max-width: 84px; }
+      .list-head, #rows :global(.file-row) { grid-template-columns: minmax(0, 1fr) minmax(62px, auto) 28px; gap: 8px; }
+      .list-head > :nth-child(2), #rows :global(time) { display: none; }
+      #rows :global(.file-size) { font-size: 12px; }
+      .media-info { align-items: stretch; flex-direction: column; }
+      .media-actions { flex-wrap: wrap; }
+    }
+  </style>
+</SiteShell>

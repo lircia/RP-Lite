@@ -1,0 +1,32 @@
+---
+import { english } from "@lib/locales";
+interface Props { title?: string; icon?: string; showDisclaimer?: boolean }
+const { title = "Lite", icon = "/favicon.png", showDisclaimer = false } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="A lightweight mounted media library" />
+    <link rel="icon" href={icon} />
+    <title>{title}</title>
+  </head>
+  <body>
+    <slot />
+    {showDisclaimer && <footer aria-label="Disclaimer">
+      <h2 data-i18n="disclaimer">{english.disclaimer}</h2>
+      <p data-i18n="resources">{english.resources}</p>
+      <p data-i18n="complaints">{english.complaints}</p>
+      <p data-i18n="responsibility">{english.responsibility}</p>
+    </footer>}
+  </body>
+</html>
+<style>
+  :global(*) { box-sizing: border-box; }
+  :global(body) { display: flex; flex-direction: column; min-height: 100vh; margin: 0; font-family: Arial, Helvetica, sans-serif; }
+  footer { width: min(960px, calc(100% - 32px)); margin: auto auto 0; border-top: 1px solid currentColor; padding: 18px 0 26px; opacity: .85; font-size: .8rem; line-height: 1.6; }
+  footer h2 { font-size: .9rem; margin: 0 0 .4em; }
+  footer p { margin: .4em 0; }
+</style>

@@ -1,0 +1,286 @@
+---
+import SiteShell from "../layouts/SiteShell.astro";
+import { getEnv } from "@lib/cloudflare";
+import { isAdmin } from "@lib/admin";
+import { languages } from "@lib/locales";
+
+const env = await getEnv(Astro);
+const loggedIn = await isAdmin(Astro.request, env);
+const readOnly = env.VER === "full";
+Astro.response.headers.set("cache-control", "no-store");
+---
+
+<SiteShell title={env.T} icon={env.I}>
+  <main id="settingsPage">
+    <header class="bar">
+      <a class="brand" href="/">{env.LT}</a>
+      <strong data-i18n="settings">Settings</strong>
+      <select id="language" aria-label="Language">
+        {languages.map(({ code, label }) => <option value={code}>{label}</option>)}
+      </select>
+      {loggedIn && <button id="logout" type="button" data-i18n="logout">Sign out</button>}
+    </header>
+
+    {!loggedIn ? (
+      <form id="loginForm" class="panel login">
+        <h1 data-i18n="settings">Settings</h1>
+        <label><span data-i18n="password">Password</span><input type="password" name="password" autocomplete="current-password" required /></label>
+        <button type="submit" data-i18n="signIn">Sign in</button>
+        <p id="loginStatus" role="status"></p>
+      </form>
+    ) : (
+      <div class="workspace">
+        <div class="toolbar">
+          <button id="openDrawer" aria-haspopup="dialog" data-i18n="mounted">Mounted items</button>
+          <nav id="folderTrail" aria-label="Current folder"></nav>
+        </div>
+        {readOnly ? <p class="panel" data-i18n="readOnly">Full database · Read only</p> : (
+          <form id="itemForm" class="panel">
+            <div class="fields">
+              <label><span data-i18n="type">Type</span><select name="kind"><option value="media" data-i18n="media">Media</option><option value="html">HTML</option></select></label>
+              <label><span data-i18n="name">Name</span><input name="name" required maxlength="180" placeholder="video.mp4" /></label>
+              <label class="wide"><span data-i18n="subfolder">Subfolder (optional)</span><input name="folder" placeholder="Season 1" /><output id="destination">/</output></label>
+              <label id="sourceField" class="wide"><span data-i18n="source">Media URL</span><input name="url" type="url" /></label>
+              <label id="subtitleField" class="wide"><span data-i18n="subtitle">Subtitle URL</span><input name="sub" type="url" placeholder="https://…/subtitle.ass" /></label>
+              <label id="htmlField" class="wide" hidden><span data-i18n="content">HTML content</span><textarea name="description" rows="8"></textarea></label>
+            </div>
+            <button type="submit" data-i18n="create">Add item</button>
+          </form>
+        )}
+        <section id="contents" class="panel" aria-label="Mounted items"></section>
+        <p id="formStatus" role="status"></p>
+        <dialog id="mountDrawer" data-readonly={String(readOnly)} aria-labelledby="drawerTitle">
+          <header><h2 id="drawerTitle" data-i18n="mounted">Mounted items</h2><button id="closeDrawer" type="button" data-i18n="close">Close</button></header>
+          <div id="mountTree"></div>
+        </dialog>
+      </div>
+    )}
+  </main>
+
+  <script>
+    import { setupLanguage } from "@lib/locales";
+    import { displayPath, mediaKind, parentPath, visitorUrl, type PseudoKind } from "@lib/mount-path";
+
+    type Item = { id: string; name: string; path: string; kind: PseudoKind };
+    type Folder = { path: string; folders: Map<string, Folder>; files: Item[] };
+    const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector);
+    const drawer = find<HTMLDialogElement>("#mountDrawer");
+    const form = find<HTMLFormElement>("#itemForm");
+    const status = find("#formStatus");
+    const readOnly = drawer?.dataset.readonly === "true";
+    const rootPath = "/root";
+    const newFolder = (path: string): Folder => ({ path, folders: new Map(), files: [] });
+    let current = rootPath;
+    let root = newFolder(rootPath);
+    const opened = new Set<string>();
+    const button = (label: string, click: () => void) => {
+      const element = document.createElement("button");
+      element.type = "button";
+      element.textContent = label;
+      element.addEventListener("click", click);
+      return element;
+    };
+    const element = (name: string, text: string) => {
+      const node = document.createElement(name);
+      node.textContent = text;
+      return node;
+    };
+    const t = setupLanguage(() => { if (drawer) render(); });
+
+    const post = (url: string, data?: object) => fetch(url, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data ?? {})
+    });
+    find<HTMLFormElement>("#loginForm")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const message = find("#loginStatus")!;
+      try {
+        const password = new FormData(event.currentTarget as HTMLFormElement).get("password");
+        const response = await post("/api/admin/login", { password });
+        if (response.ok) location.reload();
+        else message.textContent = t("wrong");
+      } catch { message.textContent = t("requestFailed"); }
+    });
+    find("#logout")?.addEventListener("click", async () => {
+      if ((await post("/api/admin/logout")).ok) location.reload();
+    });
+
+    function folderAt(path: string) {
+      let folder: Folder | undefined = root;
+      for (const name of displayPath(path).split("/").filter(Boolean)) folder = folder?.folders.get(name);
+      return folder;
+    }
+    function openFolder(path: string) {
+      current = path;
+      for (let folder = path; folder !== rootPath; folder = parentPath(folder)) opened.add(folder);
+      if (drawer?.open) drawer.close();
+      render();
+    }
+    function itemLink(item: Item) {
+      const link = document.createElement("a");
+      link.href = visitorUrl(item.path);
+      link.textContent = item.name;
+      return link;
+    }
+    function renderTree(folder: Folder) {
+      const list = document.createElement("ul");
+      for (const [name, child] of folder.folders) {
+        const li = document.createElement("li");
+        const details = document.createElement("details");
+        details.open = opened.has(child.path);
+        details.addEventListener("toggle", () => {
+          if (details.open) opened.add(child.path);
+          else opened.delete(child.path);
+        });
+        details.replaceChildren(element("summary", name), button(t("openFolder"), () => openFolder(child.path)), renderTree(child));
+        li.appendChild(details);
+        list.appendChild(li);
+      }
+      for (const item of folder.files) {
+        const li = document.createElement("li");
+        li.appendChild(itemLink(item));
+        list.appendChild(li);
+      }
+      return list;
+    }
+    function render() {
+      const folder = folderAt(current) ?? root;
+      const trail = find("#folderTrail")!;
+      trail.replaceChildren(button("/", () => openFolder(rootPath)));
+      let path = rootPath;
+      for (const part of displayPath(current).split("/").filter(Boolean)) {
+        path += "/" + part;
+        const destination = path;
+        trail.appendChild(element("span", "›"));
+        trail.appendChild(button(part, () => openFolder(destination)));
+      }
+      const contents = find("#contents")!;
+      contents.replaceChildren();
+      if (!folder.folders.size && !folder.files.length) contents.appendChild(element("p", t("empty")));
+      for (const [name, child] of folder.folders) {
+        const row = document.createElement("div");
+        row.appendChild(button("▸ " + name, () => openFolder(child.path)));
+        contents.appendChild(row);
+      }
+      for (const item of folder.files) {
+        const row = document.createElement("div");
+        row.replaceChildren(itemLink(item), element("small", t(item.kind)));
+        if (!readOnly) row.appendChild(button(t("delete"), async () => {
+          if (!confirm(t("deleteConfirm"))) return;
+          try {
+            const response = await post("/api/admin/links/delete", { id: item.id });
+            if (!response.ok) throw new Error();
+            if (status) status.textContent = "";
+            await loadItems();
+          } catch { if (status) status.textContent = t("requestFailed"); }
+        }));
+        contents.appendChild(row);
+      }
+      find("#mountTree")!.replaceChildren(button("/", () => openFolder(rootPath)), renderTree(root));
+      updateForm();
+    }
+    async function loadItems(preferred = current) {
+      try {
+        const response = await fetch("/api/admin/links");
+        if (response.status === 401) return location.reload();
+        if (!response.ok) throw new Error();
+        const { items } = await response.json() as { items: Item[] };
+        root = newFolder(rootPath);
+        for (const item of items.sort((a, b) => a.path.localeCompare(b.path))) {
+          let folder = root;
+          for (const part of displayPath(parentPath(item.path)).split("/").filter(Boolean)) {
+            if (!folder.folders.has(part)) folder.folders.set(part, newFolder(folder.path + "/" + part));
+            folder = folder.folders.get(part)!;
+          }
+          folder.files.push(item);
+        }
+        current = preferred;
+        while (!folderAt(current)) current = parentPath(current);
+        openFolder(current);
+      } catch { if (status) status.textContent = t("requestFailed"); }
+    }
+
+    function formValue(name: string) {
+      return (form?.elements.namedItem(name) as HTMLInputElement | null)?.value.trim() ?? "";
+    }
+    function targetPath() {
+      return [displayPath(current), formValue("folder")].join("/").split("/").filter(Boolean).join("/");
+    }
+    function updateForm() {
+      if (!form) return;
+      const html = formValue("kind") === "html";
+      const video = !html && mediaKind(formValue("name"), formValue("url")) === "video";
+      for (const [field, name, show, required] of [
+        ["sourceField", "url", !html, true], ["subtitleField", "sub", video, false], ["htmlField", "description", html, true]
+      ] as const) {
+        find("#" + field)!.hidden = !show;
+        const input = form.elements.namedItem(name) as HTMLInputElement;
+        input.disabled = !show;
+        input.required = show && required;
+      }
+      find("#destination")!.textContent = "/" + [targetPath(), formValue("name")].filter(Boolean).join("/");
+    }
+
+    form?.addEventListener("input", updateForm);
+    form?.addEventListener("change", updateForm);
+    form?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(form));
+      const target = "/" + targetPath();
+      values.folder = target;
+      try {
+        const response = await post("/api/admin/links", values);
+        if (!response.ok) {
+          const { details, error } = await response.json() as { details?: string; error?: string };
+          if (status) status.textContent = details || error || t("requestFailed");
+          return;
+        }
+        form.reset();
+        if (status) status.textContent = t("created");
+        await loadItems(rootPath + (target === "/" ? "" : target));
+      } catch { if (status) status.textContent = t("requestFailed"); }
+    });
+    find("#openDrawer")?.addEventListener("click", () => drawer?.showModal());
+    find("#closeDrawer")?.addEventListener("click", () => drawer?.close());
+    drawer?.addEventListener("click", (event) => { if (event.target === drawer && event.clientX > drawer.getBoundingClientRect().right) drawer.close(); });
+    if (drawer) { render(); void loadItems(); }
+  </script>
+
+  <style>
+    :global(html) { background: #f3f4f6; color: #202832; color-scheme: light; }
+    input, select, button, textarea { font: inherit; color: inherit; border: 1px solid #aeb9c6; padding: 8px 12px; border-radius: 5px; background: #fff; min-width: 0; }
+    button { cursor: pointer; }
+    button:hover { background: #e8effa; }
+    a { color: #235fa8; }
+    .bar { display: flex; align-items: center; gap: 16px; padding: 10px max(16px, calc((100vw - 1050px) / 2)); background: #1d2128; color: #fff; }
+    .bar :is(button, select) { background: #333b49; border-color: #687186; }
+    .brand { color: inherit; text-decoration: none; font-weight: 800; font-size: 1.3rem; margin-right: auto; }
+    .workspace { width: min(960px, calc(100% - 28px)); margin: 30px auto; }
+    .toolbar, #folderTrail { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    #folderTrail button { overflow-wrap: anywhere; }
+    .panel { background: #fff; padding: 20px; border: 1px solid #dce1e9; border-radius: 8px; margin: 14px 0; }
+    .login { width: min(400px, calc(100% - 28px)); margin: 12vh auto; }
+    h1, h2, p { margin: 0; }
+    form :is(button, p) { margin-top: 14px; }
+    form button { color: #fff; background: #245aaa; border-color: transparent; }
+    form button:hover { background: #164784; }
+    .fields { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; }
+    label { display: grid; gap: 6px; color: #364558; font-size: .9rem; }
+    .wide { grid-column: 1 / -1; }
+    output { font-family: monospace; color: #526071; overflow-wrap: anywhere; }
+    #contents :global(div) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 8px 0; border-bottom: 1px solid #edf0f4; }
+    #contents :global(div > a) { margin-right: auto; overflow-wrap: anywhere; }
+    #contents :global(div:last-child) { border: 0; }
+    #formStatus, #loginStatus { color: #344968; min-height: 1.25rem; }
+    dialog { position: fixed; inset: 0 auto 0 0; margin: 0; border: 0; border-right: 1px solid #cdd4de; width: min(400px, 92vw); max-width: none; height: 100dvh; max-height: none; padding: 0; background: #fff; color: #202832; }
+    dialog::backdrop { background: #10172290; }
+    dialog header { display: flex; justify-content: space-between; align-items: center; gap: 8px; position: sticky; top: 0; padding: 16px; background: #f3f5f8; border-bottom: 1px solid #dce1e9; }
+    dialog h2 { font-size: 1rem; }
+    #mountTree { padding: 14px; overflow-wrap: anywhere; }
+    #mountTree :global(ul) { list-style: none; margin: 8px 0; padding-left: 15px; border-left: 1px solid #dce1e9; }
+    #mountTree :global(li) { padding: 4px 0; }
+    #mountTree :global(summary) { cursor: pointer; }
+    #mountTree :global(details > button) { margin: 4px 0; font-size: .82rem; }
+    [hidden] { display: none !important; }
+    @media (max-width: 500px) { .bar { gap: 8px; } .bar strong { display: none; } .fields { grid-template-columns: 1fr; } }
+  </style>
+</SiteShell>

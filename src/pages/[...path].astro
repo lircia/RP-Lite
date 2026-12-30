@@ -1,0 +1,18 @@
+---
+import Browser from "../components/Browser.astro";
+import { getEnv } from "@lib/cloudflare";
+import { pseudoPathFromUrl } from "@lib/media-proxy";
+import { reservedMountPath } from "@lib/mount-path";
+import { allItems, listItems, publicItem } from "@lib/pseudo";
+
+const path = pseudoPathFromUrl(Astro.url);
+if (!path || reservedMountPath(path)) return new Response("403 Forbidden", { status: 403 });
+const env = await getEnv(Astro);
+let items;
+try { items = await allItems(env); }
+catch { return new Response("500 Internal Server Error", { status: 500 }); }
+const item = items.find((entry) => entry.path === path);
+const directory = item ? null : listItems(items, path, "", env.Proxy);
+if (!item && !directory?.exists) return new Response("403 Forbidden", { status: 403 });
+---
+<Browser currentPath={path} initial={item ? publicItem(item, env.Proxy) : directory!.items} proxy={env.Proxy} />

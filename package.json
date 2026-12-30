@@ -1,0 +1,30 @@
+{
+  "name": "rp-lite",
+  "version": "1.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm run cf:dev",
+    "astro:dev": "astro dev --host 0.0.0.0",
+    "build": "astro check && astro build",
+    "test": "node scripts/smoke-test.mjs",
+    "preview": "wrangler dev --config dist/server/wrangler.json --ip 127.0.0.1 --persist-to .wrangler/state",
+    "local": "npm run build && node scripts/local.mjs 127.0.0.1",
+    "cf:dev": "npm run build && npm run preview",
+    "cf:deploy": "npm run build && wrangler deploy --config dist/server/wrangler.json"
+  },
+  "dependencies": {
+    "@astrojs/check": "0.9.12",
+    "@astrojs/cloudflare": "14.4.6",
+    "astro": "7.4.8",
+    "jassub": "2.5.7",
+    "movi-player": "0.4.1",
+    "typescript": "latest"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "latest",
+    "miniflare": "5.20261103.0-beta",
+    "wrangler": "4.159.0"
+  }
+}
