@@ -650,6 +650,94 @@ const crumbs = segments.map((part, index) => ({
     .button.secondary:hover { border-color: color-mix(in srgb, var(--rp-secondary-border, #ffffff33) 70%, var(--rp-audio-accent, #D4A5B5)); background: var(--rp-secondary-hover, rgba(255, 255, 255, 0.13)); }
     .state { display: grid; min-height: 70vh; place-content: center; gap: 18px; text-align: center; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    /* Default dark keeps the legacy library UI; audio pages retain their current glass theme. */
+    :global(html[data-moon="sky"]:has(#browser.is-audio)),
+    :global(html[data-moon="sky"] body:has(#browser.is-audio)) { color: #F5EFF5; background: #18151E; }
+    :global(html[data-moon="sky"]) #browser.is-audio {
+      --rp-path: #B8ADC0;
+      --rp-bg: #18151E;
+      --rp-page-bg:
+        radial-gradient(circle at 14% 8%, rgba(212, 165, 181, 0.12), transparent 31%),
+        radial-gradient(circle at 86% 16%, rgba(184, 169, 217, 0.13), transparent 35%),
+        linear-gradient(135deg, #18151E 0%, #1F1A24 100%);
+      --rp-text: #F5EFF5;
+      --rp-head: rgba(24, 21, 30, 0.74);
+      --rp-head-text: #F5EFF5;
+      --rp-surface: rgba(42, 36, 52, 0.72);
+      --rp-hover: rgba(212, 165, 181, 0.10);
+      --rp-muted: #B8ADC0;
+      --rp-border: rgba(212, 184, 214, 0.16);
+      --rp-input: rgba(255, 255, 255, 0.06);
+      --rp-input-text: #F5EFF5;
+      --rp-input-border: rgba(212, 184, 214, 0.20);
+      --rp-input-focus: rgba(212, 165, 181, 0.18);
+      --rp-input-focus-bg: rgba(255, 255, 255, 0.09);
+      --rp-topbar-shadow: 0 8px 30px rgba(0, 0, 0, 0.22);
+      --rp-button-bg: #C793A5;
+      --rp-button-hover: #D6A6B7;
+      --rp-button-text: #1E1822;
+      --rp-button-shadow: 0 8px 20px rgba(199, 147, 165, 0.18);
+      --rp-button-hover-shadow: 0 10px 24px rgba(199, 147, 165, 0.25);
+      --rp-secondary-bg: rgba(255, 255, 255, 0.08);
+      --rp-secondary-border: rgba(212, 184, 214, 0.20);
+      --rp-secondary-text: #EDE5F0;
+      --rp-secondary-hover: rgba(255, 255, 255, 0.13);
+      --rp-focus-ring: rgba(212, 165, 181, 0.62);
+      color: var(--rp-text);
+    }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) .topbar {
+      border-bottom: 0;
+      box-shadow: 0 2px 8px #0005;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) .breadcrumbs a { border-radius: 0; transition: none; }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) .breadcrumbs a:hover { color: inherit; text-decoration: underline; }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) #searchForm input,
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) select {
+      border: 0;
+      border-bottom: 1px solid #747474;
+      border-radius: 0;
+      color: #fff;
+      background: transparent;
+      box-shadow: none;
+      transition: none;
+    }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) #searchForm input { padding: 5px 2px; }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) select { padding: 0 4px; }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) #searchForm input:hover,
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) select:hover { border-color: #747474; }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) #searchForm input:focus,
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) select:focus {
+      border-color: #8c8c8c;
+      background: transparent;
+      box-shadow: none;
+    }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) #rows :global(time),
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) #rows :global(.file-size) { color: #ededed; }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) #rows :global(.download-action) { color: #fff; transition: none; }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) #rows :global(.download-action:hover) { color: #9bc5ff; background: transparent; }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) .player-stage { background: #000; }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) .media-info { border-bottom-color: #666; }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) .button {
+      min-height: 38px;
+      padding: 8px 13px;
+      border-radius: 0;
+      color: #fff;
+      background: #3979d9;
+      box-shadow: none;
+      transition: none;
+    }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) .button:hover { background: #3979d9; box-shadow: none; transform: none; }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) .button:active { transform: none; }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) .button.secondary {
+      border: 1px solid #777;
+      color: #fff;
+      background: #2a2a2a;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+    :global(html[data-moon="sky"]) #browser:not(.is-audio) .button.secondary:hover { border-color: #777; background: #2a2a2a; }
     @media (max-width: 800px) {
       .topbar { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 10px 16px; }
       .brand { font-size: 19px; }

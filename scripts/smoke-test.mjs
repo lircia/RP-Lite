@@ -204,7 +204,9 @@ await smoke({ Proxy: false, P: localPassword, T: "RP Test", LT: "Library", I: "/
   assert.match(home, />Library<\/a>/);
   assert.match(home, /Disclaimer and copyright notices/);
   assert.match(home, /data-moon="sky"/);
-  assert.match(home, /--rp-path:\s*#B8ADC0/i);
+  assert.match(home, /--rp-path:\s*(?:#FA8072|salmon)/i);
+  assert.match(home, /--rp-bg:\s*#3e3e3e/i);
+  assert.match(home, /--rp-audio-accent:\s*#D4A5B5/i);
 
   const setting = await expectStatus(request("/setting"), 200);
   const settingHtml = await setting.text();
