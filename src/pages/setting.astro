@@ -6,11 +6,10 @@ import { languages } from "@lib/locales";
 
 const env = await getEnv(Astro);
 const loggedIn = await isAdmin(Astro.request, env);
-const readOnly = env.VER === "full";
 Astro.response.headers.set("cache-control", "no-store");
 ---
 
-<SiteShell title={env.T} icon={env.I}>
+<SiteShell title={env.T} icon={env.I} moon={env.Moon}>
   <main id="settingsPage">
     <header class="bar">
       <a class="brand" href="/">{env.LT}</a>
@@ -34,22 +33,26 @@ Astro.response.headers.set("cache-control", "no-store");
           <button id="openDrawer" aria-haspopup="dialog" data-i18n="mounted">Mounted items</button>
           <nav id="folderTrail" aria-label="Current folder"></nav>
         </div>
-        {readOnly ? <p class="panel" data-i18n="readOnly">Full database · Read only</p> : (
-          <form id="itemForm" class="panel">
-            <div class="fields">
-              <label><span data-i18n="type">Type</span><select name="kind"><option value="media" data-i18n="media">Media</option><option value="html">HTML</option></select></label>
-              <label><span data-i18n="name">Name</span><input name="name" required maxlength="180" placeholder="video.mp4" /></label>
-              <label class="wide"><span data-i18n="subfolder">Subfolder (optional)</span><input name="folder" placeholder="Season 1" /><output id="destination">/</output></label>
-              <label id="sourceField" class="wide"><span data-i18n="source">Media URL</span><input name="url" type="url" /></label>
-              <label id="subtitleField" class="wide"><span data-i18n="subtitle">Subtitle URL</span><input name="sub" type="url" placeholder="https://…/subtitle.ass" /></label>
-              <label id="htmlField" class="wide" hidden><span data-i18n="content">HTML content</span><textarea name="description" rows="8"></textarea></label>
-            </div>
-            <button type="submit" data-i18n="create">Add item</button>
-          </form>
-        )}
+        <form id="itemForm" class="panel">
+          <div class="fields">
+            <label><span data-i18n="name">Name</span><input name="name" required maxlength="180" placeholder="video.mp4" /></label>
+            <label class="wide"><span data-i18n="subfolder">Subfolder (optional)</span><input name="folder" placeholder="Season 1" /><output id="destination">/</output></label>
+            <label id="sourceField" class="wide"><span data-i18n="source">Media URL</span><input name="url" type="url" /></label>
+            <fieldset id="subtitleField" class="wide subtitle-fieldset">
+              <legend data-i18n="subtitles">Subtitles / LRC (priority order)</legend>
+              <div class="subtitle-fields">
+                <label><span data-i18n="subtitlePrimary">Primary subtitle</span><input name="sub" type="url" placeholder="https://…/lyrics.lrc" /></label>
+                <label><span data-i18n="subtitleSecondary">Secondary subtitle</span><input name="sub2" type="url" placeholder="https://…/translation.lrc" /></label>
+                <label><span data-i18n="subtitleTertiary">Tertiary subtitle</span><input name="sub3" type="url" placeholder="https://…/notes.lrc" /></label>
+              </div>
+            </fieldset>
+            <label id="h5Field" class="wide check-field"><input name="h5" type="checkbox" value="true" /><span data-i18n="h5">H5 / Movi</span></label>
+          </div>
+          <button type="submit" data-i18n="create">Add item</button>
+        </form>
         <section id="contents" class="panel" aria-label="Mounted items"></section>
         <p id="formStatus" role="status"></p>
-        <dialog id="mountDrawer" data-readonly={String(readOnly)} aria-labelledby="drawerTitle">
+        <dialog id="mountDrawer" aria-labelledby="drawerTitle">
           <header><h2 id="drawerTitle" data-i18n="mounted">Mounted items</h2><button id="closeDrawer" type="button" data-i18n="close">Close</button></header>
           <div id="mountTree"></div>
         </dialog>
@@ -61,13 +64,12 @@ Astro.response.headers.set("cache-control", "no-store");
     import { setupLanguage } from "@lib/locales";
     import { displayPath, mediaKind, parentPath, visitorUrl, type PseudoKind } from "@lib/mount-path";
 
-    type Item = { id: string; name: string; path: string; kind: PseudoKind };
+    type Item = { id: string; name: string; path: string; kind: PseudoKind; h5?: boolean; subtitleCount?: number };
     type Folder = { path: string; folders: Map<string, Folder>; files: Item[] };
     const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector);
     const drawer = find<HTMLDialogElement>("#mountDrawer");
     const form = find<HTMLFormElement>("#itemForm");
     const status = find("#formStatus");
-    const readOnly = drawer?.dataset.readonly === "true";
     const rootPath = "/root";
     const newFolder = (path: string): Folder => ({ path, folders: new Map(), files: [] });
     let current = rootPath;
@@ -164,7 +166,9 @@ Astro.response.headers.set("cache-control", "no-store");
       for (const item of folder.files) {
         const row = document.createElement("div");
         row.replaceChildren(itemLink(item), element("small", t(item.kind)));
-        if (!readOnly) row.appendChild(button(t("delete"), async () => {
+        if (item.h5) row.appendChild(element("small", t("h5")));
+        if (item.subtitleCount) row.appendChild(element("small", `${t("subtitles")}: ${item.subtitleCount}`));
+        row.appendChild(button(t("delete"), async () => {
           if (!confirm(t("deleteConfirm"))) return;
           try {
             const response = await post("/api/admin/links/delete", { id: item.id });
@@ -207,16 +211,20 @@ Astro.response.headers.set("cache-control", "no-store");
     }
     function updateForm() {
       if (!form) return;
-      const html = formValue("kind") === "html";
-      const video = !html && mediaKind(formValue("name"), formValue("url")) === "video";
+      const video = mediaKind(formValue("name"), formValue("url")) === "video";
       for (const [field, name, show, required] of [
-        ["sourceField", "url", !html, true], ["subtitleField", "sub", video, false], ["htmlField", "description", html, true]
+        ["sourceField", "url", true, true]
       ] as const) {
         find("#" + field)!.hidden = !show;
         const input = form.elements.namedItem(name) as HTMLInputElement;
         input.disabled = !show;
         input.required = show && required;
       }
+      const h5Field = find("#h5Field")!;
+      h5Field.hidden = !video;
+      const h5Input = form.elements.namedItem("h5") as HTMLInputElement;
+      h5Input.disabled = !video;
+      if (!video) h5Input.checked = false;
       find("#destination")!.textContent = "/" + [targetPath(), formValue("name")].filter(Boolean).join("/");
     }
 
@@ -235,6 +243,7 @@ Astro.response.headers.set("cache-control", "no-store");
           return;
         }
         form.reset();
+        updateForm();
         if (status) status.textContent = t("created");
         await loadItems(rootPath + (target === "/" ? "" : target));
       } catch { if (status) status.textContent = t("requestFailed"); }
@@ -246,41 +255,48 @@ Astro.response.headers.set("cache-control", "no-store");
   </script>
 
   <style>
-    :global(html) { background: #f3f4f6; color: #202832; color-scheme: light; }
-    input, select, button, textarea { font: inherit; color: inherit; border: 1px solid #aeb9c6; padding: 8px 12px; border-radius: 5px; background: #fff; min-width: 0; }
+    :global(html) { background: var(--rp-bg); color: var(--rp-text); }
+    input, select, button, textarea { font: inherit; color: var(--rp-input-text); border: 1px solid var(--rp-border); padding: 8px 12px; border-radius: 5px; background: var(--rp-input); min-width: 0; }
     button { cursor: pointer; }
-    button:hover { background: #e8effa; }
-    a { color: #235fa8; }
-    .bar { display: flex; align-items: center; gap: 16px; padding: 10px max(16px, calc((100vw - 1050px) / 2)); background: #1d2128; color: #fff; }
-    .bar :is(button, select) { background: #333b49; border-color: #687186; }
+    button:hover { background: var(--rp-hover); }
+    a { color: var(--rp-path); }
+    .bar { display: flex; align-items: center; gap: 16px; padding: 10px max(16px, calc((100vw - 1050px) / 2)); background: var(--rp-head); color: var(--rp-head-text); }
+    .bar :is(button, select) { color: var(--rp-head-text); background: var(--rp-surface); border-color: var(--rp-border); }
     .brand { color: inherit; text-decoration: none; font-weight: 800; font-size: 1.3rem; margin-right: auto; }
     .workspace { width: min(960px, calc(100% - 28px)); margin: 30px auto; }
     .toolbar, #folderTrail { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     #folderTrail button { overflow-wrap: anywhere; }
-    .panel { background: #fff; padding: 20px; border: 1px solid #dce1e9; border-radius: 8px; margin: 14px 0; }
+    .panel { background: var(--rp-surface); padding: 20px; border: 1px solid var(--rp-border); border-radius: 8px; margin: 14px 0; }
     .login { width: min(400px, calc(100% - 28px)); margin: 12vh auto; }
     h1, h2, p { margin: 0; }
     form :is(button, p) { margin-top: 14px; }
     form button { color: #fff; background: #245aaa; border-color: transparent; }
     form button:hover { background: #164784; }
     .fields { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; }
-    label { display: grid; gap: 6px; color: #364558; font-size: .9rem; }
+    label { display: grid; gap: 6px; color: var(--rp-muted); font-size: .9rem; }
     .wide { grid-column: 1 / -1; }
-    output { font-family: monospace; color: #526071; overflow-wrap: anywhere; }
-    #contents :global(div) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 8px 0; border-bottom: 1px solid #edf0f4; }
+    .check-field { display: flex; grid-template-columns: auto 1fr; align-items: center; gap: 9px; align-self: end; padding: 9px 0; }
+    .check-field input { width: 18px; height: 18px; padding: 0; accent-color: #245aaa; }
+    .subtitle-fieldset { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--rp-border); border-radius: 6px; }
+    .subtitle-fieldset legend { padding: 0 6px; color: var(--rp-muted); font-size: .9rem; }
+    .subtitle-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    output { font-family: monospace; color: var(--rp-path); overflow-wrap: anywhere; }
+    #folderTrail :global(button) { color: var(--rp-path); }
+    #contents :global(div) { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--rp-border); }
     #contents :global(div > a) { margin-right: auto; overflow-wrap: anywhere; }
     #contents :global(div:last-child) { border: 0; }
-    #formStatus, #loginStatus { color: #344968; min-height: 1.25rem; }
-    dialog { position: fixed; inset: 0 auto 0 0; margin: 0; border: 0; border-right: 1px solid #cdd4de; width: min(400px, 92vw); max-width: none; height: 100dvh; max-height: none; padding: 0; background: #fff; color: #202832; }
+    #formStatus, #loginStatus { color: var(--rp-muted); min-height: 1.25rem; }
+    dialog { position: fixed; inset: 0 auto 0 0; margin: 0; border: 0; border-right: 1px solid var(--rp-border); width: min(400px, 92vw); max-width: none; height: 100dvh; max-height: none; padding: 0; background: var(--rp-surface); color: var(--rp-text); }
     dialog::backdrop { background: #10172290; }
-    dialog header { display: flex; justify-content: space-between; align-items: center; gap: 8px; position: sticky; top: 0; padding: 16px; background: #f3f5f8; border-bottom: 1px solid #dce1e9; }
+    dialog header { display: flex; justify-content: space-between; align-items: center; gap: 8px; position: sticky; top: 0; padding: 16px; background: var(--rp-head); color: var(--rp-head-text); border-bottom: 1px solid var(--rp-border); }
     dialog h2 { font-size: 1rem; }
     #mountTree { padding: 14px; overflow-wrap: anywhere; }
-    #mountTree :global(ul) { list-style: none; margin: 8px 0; padding-left: 15px; border-left: 1px solid #dce1e9; }
+    #mountTree :global(ul) { list-style: none; margin: 8px 0; padding-left: 15px; border-left: 1px solid var(--rp-border); }
     #mountTree :global(li) { padding: 4px 0; }
     #mountTree :global(summary) { cursor: pointer; }
     #mountTree :global(details > button) { margin: 4px 0; font-size: .82rem; }
     [hidden] { display: none !important; }
+    @media (max-width: 720px) { .subtitle-fields { grid-template-columns: 1fr; } }
     @media (max-width: 500px) { .bar { gap: 8px; } .bar strong { display: none; } .fields { grid-template-columns: 1fr; } }
   </style>
 </SiteShell>

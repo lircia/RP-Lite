@@ -4,9 +4,9 @@
 
 interface ImportMetaEnv {
   readonly P?: string;
-  readonly VER?: string;
   readonly Proxy?: string;
   readonly T?: string;
   readonly LT?: string;
   readonly I?: string;
+  readonly Moon?: string;
 }

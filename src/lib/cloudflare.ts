@@ -1,28 +1,39 @@
 import type { APIContext } from "astro";
 import { env as cloudflareEnv } from "cloudflare:workers";
 
+export type MoonTheme = "sky" | "gone";
+
 export interface AppEnv {
-  VER: "lite" | "full";
   P?: string;
   D1?: D1Database;
   Proxy: boolean;
   T: string;
   LT: string;
   I: string;
+  Moon: MoonTheme;
 }
 
 type RawBindings = {
-  VER?: unknown;
   P?: unknown;
   D1?: unknown;
   Proxy?: unknown;
   T?: unknown;
   LT?: unknown;
   I?: unknown;
+  Moon?: unknown;
 };
 
 function configuredString(value: unknown, fallback: string) {
   return typeof value === "string" && value.trim() ? value.trim() : fallback;
+}
+
+function configuredMoon(value: unknown): MoonTheme {
+  if (value === undefined || value === null || value === "") return "sky";
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "sky" || normalized === "gone") return normalized;
+  }
+  throw new Error("Moon must be sky or gone.");
 }
 
 function configuredProxy(value: unknown) {
@@ -38,19 +49,15 @@ function configuredProxy(value: unknown) {
 
 export async function getEnv(_context: APIContext): Promise<AppEnv> {
   const bindings = cloudflareEnv as unknown as RawBindings;
-  const modeValue = bindings.VER ?? import.meta.env.VER;
-  const mode = (typeof modeValue === "string" ? modeValue.trim().toLowerCase() : "") || "lite";
-  if (mode !== "lite" && mode !== "full") throw new Error("VER must be lite or full.");
-
   const password = bindings.P ?? import.meta.env.P;
   return {
-    VER: mode,
     P: typeof password === "string" ? password : undefined,
     D1: bindings.D1 as D1Database | undefined,
     Proxy: configuredProxy(bindings.Proxy ?? import.meta.env.Proxy),
     T: configuredString(bindings.T ?? import.meta.env.T, "Lite"),
     LT: configuredString(bindings.LT ?? import.meta.env.LT, "Lite"),
-    I: configuredString(bindings.I ?? import.meta.env.I, "/favicon.png")
+    I: configuredString(bindings.I ?? import.meta.env.I, "/favicon.png"),
+    Moon: configuredMoon(bindings.Moon ?? import.meta.env.Moon)
   };
 }
 

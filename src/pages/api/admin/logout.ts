@@ -1,13 +1,15 @@
 import type { APIRoute } from "astro";
-import { json } from "@lib/cloudflare";
-import { clearAdminCookie } from "@lib/admin";
+import { json, jsonError } from "@lib/cloudflare";
+import { clearAdminCookie, sameOrigin } from "@lib/admin";
 
-export const POST: APIRoute = async () => {
+export const POST: APIRoute = async (context) => {
+  if (!sameOrigin(context.request)) return jsonError("Cross-origin admin requests are not allowed.", 403);
   return json(
     { ok: true },
     {
       headers: {
-        "set-cookie": clearAdminCookie()
+        "cache-control": "no-store",
+        "set-cookie": clearAdminCookie(context.request)
       }
     }
   );

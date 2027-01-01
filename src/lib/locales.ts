@@ -5,14 +5,36 @@ export const languages = [
   { code: "zh-TW", label: "繁體中文" }
 ] as const;
 
-type Language = (typeof languages)[number]["code"];
+export type LanguageCode = (typeof languages)[number]["code"];
+type Language = LanguageCode;
+
+export function isLanguageCode(value: string): value is LanguageCode {
+  return languages.some((language) => language.code === value);
+}
+
+export function languageForTag(value: string): LanguageCode | undefined {
+  const tag = value.toLowerCase().replaceAll("_", "-");
+  if (tag === "zh-tw" || tag === "zh-hk" || tag === "zh-mo" || tag.includes("hant")) return "zh-TW";
+  const base = tag.split("-")[0];
+  if (base === "zh") return "zh";
+  return languages.find(({ code }) => code.toLowerCase() === base)?.code;
+}
+
+export function languageForCountry(country: string): LanguageCode {
+  const code = country.toUpperCase();
+  if (code === "CN") return "zh";
+  if (["TW", "HK", "MO"].includes(code)) return "zh-TW";
+  if (code === "JP") return "ja";
+  return "en";
+}
 const words: Record<Language, Record<string, string>> = {
   en: {
-    search: "Search", empty: "This folder is empty", video: "Video", audio: "Audio", html: "HTML",
+    search: "Search", empty: "This folder is empty", video: "Video", audio: "Audio",
     download: "Download", password: "Password", signIn: "Sign in", close: "Close", create: "Add item", delete: "Delete",
     type: "Type", media: "Media", home: "Home", settings: "Settings", wrong: "Password is incorrect.",
-    name: "Name", file: "File", updated: "Updated", size: "Size", source: "Media URL", subtitle: "Subtitle URL",
-    subtitleTrack: "External subtitles", content: "HTML content", logout: "Sign out", mounted: "Mounted items",
+    name: "Name", h5: "H5 / Movi", file: "File", updated: "Updated", size: "Size", source: "Media URL", subtitle: "Subtitle URL",
+    subtitles: "Subtitles / LRC", subtitlePrimary: "Primary subtitle", subtitleSecondary: "Secondary subtitle", subtitleTertiary: "Tertiary subtitle",
+    subtitleTrack: "External subtitles", noLyrics: "No lyrics available", logout: "Sign out", mounted: "Mounted items",
     created: "Item saved.", deleteConfirm: "Delete this item?", back: "Back to library", openFolder: "Open folder",
     subfolder: "Subfolder (optional)", readOnly: "Full database · Read only", requestFailed: "The request failed. Please try again.",
     disclaimer: "Disclaimer and copyright notices",
@@ -21,11 +43,12 @@ const words: Record<Language, Record<string, string>> = {
     responsibility: "This website is independently deployed using a template from a public repository. The repository owner and contributors do not select, review, or manage resources mounted in this deployment. To the extent permitted by law, the software and listings are provided as is, without guarantees of legality, accuracy, or availability. Visitors are responsible for their use of third-party resources. Nothing in this notice excludes liability that cannot lawfully be excluded."
   },
   zh: {
-    search: "搜索", empty: "此文件夹为空", video: "视频", audio: "音频", html: "HTML",
+    search: "搜索", empty: "此文件夹为空", video: "视频", audio: "音频",
     download: "下载", password: "密码", signIn: "登录", close: "关闭", create: "添加条目", delete: "删除",
     type: "类型", media: "媒体", home: "首页", settings: "设置", wrong: "密码错误。",
-    name: "文件名", file: "文件", updated: "更新时间", size: "大小", source: "媒体地址", subtitle: "字幕地址",
-    subtitleTrack: "外挂字幕", content: "HTML 内容", logout: "退出", mounted: "已挂载条目",
+    name: "文件名", h5: "H5 / Movi", file: "文件", updated: "更新时间", size: "大小", source: "媒体地址", subtitle: "字幕地址",
+    subtitles: "多字幕 / LRC", subtitlePrimary: "主字幕", subtitleSecondary: "次先字幕", subtitleTertiary: "再先字幕",
+    subtitleTrack: "外挂字幕", noLyrics: "暂无歌词", logout: "退出", mounted: "已挂载条目",
     created: "条目已保存。", deleteConfirm: "删除此条目？", back: "返回媒体库", openFolder: "进入目录",
     subfolder: "下级目录（选填）", readOnly: "完整版数据库 · 只读", requestFailed: "请求失败，请重试。",
     disclaimer: "免责声明与权利通知",
@@ -34,11 +57,12 @@ const words: Record<Language, Record<string, string>> = {
     responsibility: "本站使用公共仓库提供的模板独立搭建。仓库所有者及贡献者不参与本实例资源的搜集、审核或管理。在法律允许的范围内，软件和资源索引按现状提供，不对资源的合法性、准确性或可用性作出保证；访问者应自行承担其使用第三方资源的责任。本声明不排除依法不得排除的责任。"
   },
   ja: {
-    search: "検索", empty: "このフォルダーは空です", video: "動画", audio: "音声", html: "HTML",
+    search: "検索", empty: "このフォルダーは空です", video: "動画", audio: "音声",
     download: "ダウンロード", password: "パスワード", signIn: "ログイン", close: "閉じる", create: "項目を追加", delete: "削除",
     type: "種類", media: "メディア", home: "ホーム", settings: "設定", wrong: "パスワードが正しくありません。",
-    name: "ファイル名", file: "ファイル", updated: "更新日時", size: "サイズ", source: "メディア URL", subtitle: "字幕 URL",
-    subtitleTrack: "外部字幕", content: "HTML 内容", logout: "ログアウト", mounted: "マウント済み項目",
+    name: "ファイル名", h5: "H5 / Movi", file: "ファイル", updated: "更新日時", size: "サイズ", source: "メディア URL", subtitle: "字幕 URL",
+    subtitles: "複数字幕 / LRC", subtitlePrimary: "第1字幕", subtitleSecondary: "第2字幕", subtitleTertiary: "第3字幕",
+    subtitleTrack: "外部字幕", noLyrics: "歌詞はありません", logout: "ログアウト", mounted: "マウント済み項目",
     created: "保存しました。", deleteConfirm: "この項目を削除しますか？", back: "ライブラリへ戻る", openFolder: "フォルダーを開く",
     subfolder: "サブフォルダー（任意）", readOnly: "完全版データベース · 読み取り専用", requestFailed: "リクエストに失敗しました。再試行してください。",
     disclaimer: "免責事項と著作権に関する通知",
@@ -47,11 +71,12 @@ const words: Record<Language, Record<string, string>> = {
     responsibility: "本サイトは公開リポジトリのテンプレートを使用して独立に運営されています。リポジトリの所有者および貢献者は、本サイトで扱う資料の選定、審査、管理には関与しません。法令で認められる範囲で、ソフトウェアと掲載情報は現状のまま提供され、合法性、正確性、利用可能性を保証しません。第三者の資料は利用者の責任で利用してください。法令上免除できない責任は対象外です。"
   },
   "zh-TW": {
-    search: "搜尋", empty: "此資料夾是空的", video: "影片", audio: "音訊", html: "HTML",
+    search: "搜尋", empty: "此資料夾是空的", video: "影片", audio: "音訊",
     download: "下載", password: "密碼", signIn: "登入", close: "關閉", create: "新增項目", delete: "刪除",
     type: "類型", media: "媒體", home: "首頁", settings: "設定", wrong: "密碼錯誤。",
-    name: "檔案名稱", file: "檔案", updated: "更新時間", size: "大小", source: "媒體網址", subtitle: "字幕網址",
-    subtitleTrack: "外掛字幕", content: "HTML 內容", logout: "登出", mounted: "已掛載項目",
+    name: "檔案名稱", h5: "H5 / Movi", file: "檔案", updated: "更新時間", size: "大小", source: "媒體網址", subtitle: "字幕網址",
+    subtitles: "多字幕 / LRC", subtitlePrimary: "主字幕", subtitleSecondary: "次先字幕", subtitleTertiary: "再先字幕",
+    subtitleTrack: "外掛字幕", noLyrics: "暫無歌詞", logout: "登出", mounted: "已掛載項目",
     created: "項目已儲存。", deleteConfirm: "刪除此項目？", back: "返回媒體庫", openFolder: "開啟資料夾",
     subfolder: "下層資料夾（選填）", readOnly: "完整版資料庫 · 唯讀", requestFailed: "請求失敗，請重試。",
     disclaimer: "免責聲明與權利通知",
@@ -63,27 +88,63 @@ const words: Record<Language, Record<string, string>> = {
 
 export const english = words.en;
 
+export function translationsForLanguage(language: LanguageCode): Record<string, string> {
+  return { ...english, ...words[language] };
+}
+
+export function languageOptionsHtml(): string {
+  return languages.map(({ code, label }) => `<option value="${code}">${label}</option>`).join("");
+}
+
+function savedLanguage() {
+  let local = "";
+  let cookie = "";
+  try { local = localStorage.getItem("rp_l") || ""; } catch { /* Storage can be unavailable in private contexts. */ }
+  cookie = document.cookie.match(/(?:^|;\s*)rp_l=(en|zh|ja|zh-TW)(?:;|$)/)?.[1] || "";
+  return isLanguageCode(local) ? local : isLanguageCode(cookie) ? cookie : undefined;
+}
+
+function saveLanguage(language: LanguageCode) {
+  try { localStorage.setItem("rp_l", language); } catch { /* Keep the cookie fallback. */ }
+  document.cookie = "rp_l=" + language + "; Path=/; Max-Age=31536000; SameSite=Lax";
+}
+
 export function setupLanguage(onChange?: () => void) {
-  const select = document.querySelector("#language") as unknown as HTMLSelectElement;
-  const saved = document.cookie.match(/(?:^|;\s*)rp_l=(en|zh|ja|zh-TW)(?:;|$)/)?.[1] as Language | undefined;
-  let language = saved ?? "en";
+  const select = document.querySelector("#language") as HTMLSelectElement | null;
+  if (!select) return (key: string) => english[key] ?? key;
+  const saved = savedLanguage();
+  let language: LanguageCode = saved || languageForTag(navigator.language || "") || "en";
   const translate = (key: string) => words[language][key] ?? english[key] ?? key;
   const apply = () => {
     select.value = language;
     document.documentElement.lang = language === "zh" ? "zh-CN" : language;
-    for (const node of document.querySelectorAll<HTMLElement>("[data-i18n]")) {
-      node.textContent = translate(node.dataset.i18n!);
+    for (const node of document.querySelectorAll("[data-i18n]")) {
+      node.textContent = translate((node as HTMLElement).dataset.i18n!);
     }
-    for (const node of document.querySelectorAll<HTMLInputElement>("[data-i18n-placeholder]")) {
-      node.placeholder = translate(node.dataset.i18nPlaceholder!);
+    for (const node of document.querySelectorAll("[data-i18n-placeholder]")) {
+      (node as HTMLInputElement).placeholder = translate((node as HTMLElement).dataset.i18nPlaceholder!);
     }
   };
   apply();
   select.addEventListener("change", () => {
-    language = select.value as Language;
-    document.cookie = "rp_l=" + language + "; Path=/; Max-Age=31536000; SameSite=Lax";
+    if (!isLanguageCode(select.value)) return;
+    language = select.value;
+    saveLanguage(language);
     apply();
     onChange?.();
   });
+
+  if (!saved) {
+    fetch("/api/public/geo", { headers: { accept: "application/json" } })
+      .then((response) => response.json() as Promise<{ ok?: boolean; lang?: string }>)
+      .then((data) => {
+        if (!data.ok || !data.lang || !isLanguageCode(data.lang) || savedLanguage()) return;
+        language = data.lang;
+        document.cookie = "rp_l=" + language + "; Path=/; Max-Age=31536000; SameSite=Lax";
+        apply();
+        onChange?.();
+      })
+      .catch(() => undefined);
+  }
   return translate;
 }

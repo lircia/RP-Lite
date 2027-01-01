@@ -1,14 +1,14 @@
-name = "rp"
+name = "rp-lite"
 compatibility_date = "2026-11-10"
 keep_vars = true
 
 [vars]
-VER = "lite"
 Proxy = "false"
 T = "Lite"
 LT = "Lite"
 I = "/favicon.png"
+Moon = "sky"
 
 [[d1_databases]]
 binding = "D1"
-database_name = "re-play"
+database_name = "rp-lite"

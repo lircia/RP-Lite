@@ -1,14 +1,21 @@
 ---
-import { english } from "@lib/locales";
-interface Props { title?: string; icon?: string; showDisclaimer?: boolean }
-const { title = "Lite", icon = "/favicon.png", showDisclaimer = false } = Astro.props;
+import { english, isLanguageCode } from "@lib/locales";
+interface Props {
+  title?: string;
+  icon?: string;
+  moon?: "sky" | "gone";
+  showDisclaimer?: boolean;
+}
+const { title = "Lite", icon = "/favicon.png", moon = "sky", showDisclaimer = false } = Astro.props;
+const cookieLanguage = Astro.cookies.get("rp_l")?.value;
+const htmlLanguage = cookieLanguage === "zh" ? "zh-CN" : isLanguageCode(cookieLanguage || "") ? cookieLanguage! : "en";
 ---
 <!doctype html>
-<html lang="en">
+<html lang={htmlLanguage} data-moon={moon}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content={moon === "sky" ? "dark" : "light"} />
     <meta name="description" content="A lightweight mounted media library" />
     <link rel="icon" href={icon} />
     <title>{title}</title>
@@ -25,7 +32,109 @@ const { title = "Lite", icon = "/favicon.png", showDisclaimer = false } = Astro.
 </html>
 <style>
   :global(*) { box-sizing: border-box; }
-  :global(body) { display: flex; flex-direction: column; min-height: 100vh; margin: 0; font-family: Arial, Helvetica, sans-serif; }
+  :global(:root) {
+    color-scheme: dark;
+    --rp-path: #B8ADC0;
+    --rp-bg: #18151E;
+    --rp-page-bg:
+      radial-gradient(circle at 14% 8%, rgba(212, 165, 181, 0.12), transparent 31%),
+      radial-gradient(circle at 86% 16%, rgba(184, 169, 217, 0.13), transparent 35%),
+      linear-gradient(135deg, #18151E 0%, #1F1A24 100%);
+    --rp-text: #F5EFF5;
+    --rp-head: rgba(24, 21, 30, 0.74);
+    --rp-head-text: #F5EFF5;
+    --rp-surface: rgba(42, 36, 52, 0.72);
+    --rp-hover: rgba(212, 165, 181, 0.10);
+    --rp-muted: #B8ADC0;
+    --rp-border: rgba(212, 184, 214, 0.16);
+    --rp-input: rgba(255, 255, 255, 0.06);
+    --rp-input-text: #F5EFF5;
+    --rp-input-border: rgba(212, 184, 214, 0.20);
+    --rp-input-focus: rgba(212, 165, 181, 0.18);
+    --rp-input-focus-bg: rgba(255, 255, 255, 0.09);
+    --rp-topbar-shadow: 0 8px 30px rgba(0, 0, 0, 0.22);
+    --rp-audio-card: rgba(42, 36, 52, 0.72);
+    --rp-audio-border: rgba(212, 184, 214, 0.16);
+    --rp-audio-ring: rgba(255, 248, 251, 0.14);
+    --rp-audio-accent: #D4A5B5;
+    --rp-audio-accent-alt: #B8A9D9;
+    --rp-audio-cover: linear-gradient(135deg, #D4A5B5 0%, #B8A9D9 100%);
+    --rp-audio-icon: #FFF8FB;
+    --rp-audio-glow: 0 0 28px rgba(212, 165, 181, 0.25);
+    --rp-audio-cover-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+    --rp-audio-lyrics: #F5EFF5;
+    --rp-audio-lyrics-secondary: #B8ADC0;
+    --rp-audio-lyrics-tertiary: #9E93A8;
+    --rp-audio-tag-bg: rgba(212, 165, 181, 0.16);
+    --rp-audio-tag-border: rgba(212, 165, 181, 0.40);
+    --rp-audio-tag-text: #E8C5D1;
+    --rp-audio-control-bg: rgba(20, 17, 25, 0.42);
+    --rp-audio-control-border: rgba(212, 184, 214, 0.12);
+    --rp-audio-control-hover: rgba(212, 165, 181, 0.12);
+    --rp-audio-shadow: 0 16px 40px rgba(0, 0, 0, 0.36);
+    --rp-button-bg: #C793A5;
+    --rp-button-hover: #D6A6B7;
+    --rp-button-text: #1E1822;
+    --rp-button-shadow: 0 8px 20px rgba(199, 147, 165, 0.18);
+    --rp-button-hover-shadow: 0 10px 24px rgba(199, 147, 165, 0.25);
+    --rp-secondary-bg: rgba(255, 255, 255, 0.08);
+    --rp-secondary-border: rgba(212, 184, 214, 0.20);
+    --rp-secondary-text: #EDE5F0;
+    --rp-secondary-hover: rgba(255, 255, 255, 0.13);
+    --rp-focus-ring: rgba(212, 165, 181, 0.62);
+  }
+  :global(html[data-moon="gone"]) {
+    color-scheme: light;
+    --rp-path: #4F6A70;
+    --rp-bg: #EFF7FA;
+    --rp-page-bg:
+      radial-gradient(circle at 14% 8%, rgba(142, 197, 232, 0.22), transparent 33%),
+      radial-gradient(circle at 86% 18%, rgba(125, 209, 201, 0.20), transparent 34%),
+      linear-gradient(135deg, #EFF7FA 0%, #E8F5F3 100%);
+    --rp-text: #1F3338;
+    --rp-head: rgba(255, 255, 255, 0.68);
+    --rp-head-text: #1F3338;
+    --rp-surface: rgba(255, 255, 255, 0.78);
+    --rp-hover: rgba(61, 154, 158, 0.08);
+    --rp-muted: #4F6A70;
+    --rp-border: rgba(110, 178, 178, 0.22);
+    --rp-input: rgba(255, 255, 255, 0.72);
+    --rp-input-text: #1F3338;
+    --rp-input-border: rgba(61, 154, 158, 0.20);
+    --rp-input-focus: rgba(61, 154, 158, 0.16);
+    --rp-input-focus-bg: rgba(255, 255, 255, 0.92);
+    --rp-topbar-shadow: 0 8px 30px rgba(45, 95, 102, 0.08);
+    --rp-audio-card: rgba(255, 255, 255, 0.78);
+    --rp-audio-border: rgba(110, 178, 178, 0.22);
+    --rp-audio-ring: rgba(255, 255, 255, 0.76);
+    --rp-audio-accent: #3D9A9E;
+    --rp-audio-accent-alt: #8EC5E8;
+    --rp-audio-cover: linear-gradient(135deg, #98CEF0 0%, #7CD1C4 100%);
+    --rp-audio-icon: #FFFFFF;
+    --rp-audio-glow: 0 10px 28px rgba(72, 168, 172, 0.22);
+    --rp-audio-cover-shadow: 0 8px 22px rgba(72, 168, 172, 0.14);
+    --rp-audio-lyrics: #1F3338;
+    --rp-audio-lyrics-secondary: #4F6A70;
+    --rp-audio-lyrics-tertiary: #6E8A90;
+    --rp-audio-tag-bg: rgba(61, 154, 158, 0.12);
+    --rp-audio-tag-border: rgba(61, 154, 158, 0.30);
+    --rp-audio-tag-text: #267578;
+    --rp-audio-control-bg: rgba(255, 255, 255, 0.62);
+    --rp-audio-control-border: rgba(61, 154, 158, 0.16);
+    --rp-audio-control-hover: rgba(61, 154, 158, 0.08);
+    --rp-audio-shadow: 0 12px 36px rgba(45, 95, 102, 0.08);
+    --rp-button-bg: #3D9A9E;
+    --rp-button-hover: #338589;
+    --rp-button-text: #FFFFFF;
+    --rp-button-shadow: 0 8px 20px rgba(61, 154, 158, 0.16);
+    --rp-button-hover-shadow: 0 10px 24px rgba(61, 154, 158, 0.22);
+    --rp-secondary-bg: rgba(255, 255, 255, 0.70);
+    --rp-secondary-border: rgba(61, 154, 158, 0.24);
+    --rp-secondary-text: #2D4A50;
+    --rp-secondary-hover: rgba(255, 255, 255, 0.92);
+    --rp-focus-ring: rgba(61, 154, 158, 0.48);
+  }
+  :global(body) { display: flex; flex-direction: column; min-height: 100vh; margin: 0; color: var(--rp-text); background: var(--rp-bg); font-family: Arial, Helvetica, sans-serif; }
   footer { width: min(960px, calc(100% - 32px)); margin: auto auto 0; border-top: 1px solid currentColor; padding: 18px 0 26px; opacity: .85; font-size: .8rem; line-height: 1.6; }
   footer h2 { font-size: .9rem; margin: 0 0 .4em; }
   footer p { margin: .4em 0; }

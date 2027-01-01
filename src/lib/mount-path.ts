@@ -1,4 +1,4 @@
-export type PseudoKind = "video" | "audio" | "html";
+export type PseudoKind = "video" | "audio";
 
 export function normalizeRootPath(path: string) {
   const normalized = "/" + String(path || "").replace(/\\/g, "/").split("/").filter(Boolean).join("/");

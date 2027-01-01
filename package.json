@@ -9,10 +9,10 @@
     "astro:dev": "astro dev --host 0.0.0.0",
     "build": "astro check && astro build",
     "test": "node scripts/smoke-test.mjs",
-    "preview": "wrangler dev --config dist/server/wrangler.json --ip 127.0.0.1 --persist-to .wrangler/state",
+    "preview": "wrangler dev --config dist/server/wrangler.json --ip 127.0.0.1 --persist-to .wrangler/state --var P:master-users",
     "local": "npm run build && node scripts/local.mjs 127.0.0.1",
     "cf:dev": "npm run build && npm run preview",
-    "cf:deploy": "npm run build && wrangler deploy --config dist/server/wrangler.json"
+    "cf:deploy": "npm run build && node scripts/deploy.mjs && wrangler deploy --config dist/server/wrangler.json"
   },
   "dependencies": {
     "@astrojs/check": "0.9.12",

@@ -1,272 +1,274 @@
-# RP Lite
+# RP-Lite
 
 English · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-RP Lite is a lightweight, self-hosted media browser and virtual mount manager built with Astro and Cloudflare Workers. It maps externally hosted HTTP(S) video, audio, and HTML content to clean, folder-style paths on your own domain. The metadata catalog is stored in Cloudflare D1; media files remain at their upstream URLs.
+RP-Lite is a lightweight, self-hosted media browser for HTTP(S) video and audio. It presents upstream media through clean folder-style URLs on an Astro application running on Cloudflare Workers. Only catalog metadata is stored in Cloudflare D1; media bytes stay on their original sources.
 
 > [!IMPORTANT]
-> RP Lite does not host, select, or license the content you mount. Use it only with media and HTML that you own or are authorized to distribute. The operator of each deployment is responsible for how that deployment is used.
+> RP-Lite does not host, select, review, or license mounted media. Use it only for content you own or are authorized to distribute. Each deployment operator is responsible for that deployment, its catalog, and its use. The built-in disclaimer is shown on the home page only.
+
+## Project design
+
+RP-Lite is now a standalone edition with its own data model:
+
+- **D1 only.** The catalog is stored in `rp_lite_catalog`. There is no Workers KV binding, read path, write path, fallback, or migration logic.
+- **No legacy Full database access.** RP-Lite does not read, create, alter, migrate, or write legacy Full catalog tables. If you need the old Full data format, use the separate **RP-Lite-Compat** branch. That branch is read-only and cannot write to the Full database.
+- **Video and audio only.** HTML, image, text, and other mount types are not supported and are not shown by the catalog layer.
+- **Source-side media.** Mounts store URLs and routing metadata. RP-Lite never copies media into D1 or R2.
+- **Visitor-side sizes.** The Worker returns the original source as `sizeUrl`; the visitor's browser requests the size with `HEAD` and falls back to a one-byte `Range` request when necessary. RP-Lite does not store file sizes and does not fetch media metadata while creating a mount.
+
+The D1 schema is initialized automatically on first catalog access:
+
+```sql
+CREATE TABLE IF NOT EXISTS rp_lite_catalog (
+  id TEXT PRIMARY KEY,
+  folder TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('video', 'audio')),
+  subtitle_url TEXT,
+  subtitle_urls TEXT NOT NULL DEFAULT '[]',
+  force_movi INTEGER NOT NULL DEFAULT 0 CHECK (force_movi IN (0, 1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (folder, name)
+);
+```
 
 ## Features
 
-- **D1-only storage:** mount metadata is stored in Cloudflare D1. Workers KV is not supported and there is no automatic KV fallback or migration.
-- **Virtual mounts:** expose external media at URLs such as `/Series/Season 1/episode-01.mp4`; folders are inferred from mount paths.
-- **Media browser:** folder navigation, branch-wide search, metadata, file sizes, and direct downloads.
-- **Automatic file sizes:** when a media mount is created or updated, RP Lite probes the upstream size with `HEAD` and falls back to a one-byte ranged `GET` when needed. Successful results are written to the D1 `size` column.
-- **Adaptive playback:** MP4 uses the browser's native HTML5 player, other video formats use Movi, and audio uses the native HTML5 audio player.
-- **External subtitles:** attach a subtitle URL to a video. ASS/SSA styling is rendered with JASSUB where supported, with a WebVTT fallback.
-- **HTML embeds:** mount trusted HTML in a sandboxed iframe.
-- **Admin panel:** password-protected management at `/setting`, backed by D1.
-- **Two operating modes:** writable `lite` mode and read-only `full` mode for an existing catalog.
-- **Optional media proxying:** `Proxy=false` (the default) uses the inserted upstream URLs directly for video/audio playback and downloads. Set `Proxy=true` to route those media transfers through Worker endpoints. Subtitle URLs are always fetched through `/api/public/sub`, regardless of `Proxy`; the browser then normalizes and renders the subtitle text.
-- **Site branding variables:** `T` sets the page title, `LT` sets the visitor-facing brand text, and `I` sets the favicon.
-- **Localized UI:** English, Simplified Chinese, Japanese, and Traditional Chinese, with responsive desktop and mobile layouts.
+- Folder-style navigation, branch-wide search, responsive desktop/mobile layouts, direct download links, and localized UI.
+- MP4 video uses the browser's native HTML5 player. Other video formats use Movi by default. The **H5 / Movi** checkbox forces any video, including MP4, through Movi.
+- Audio uses a dedicated circular record-card layout: embedded cover art when available (or a theme-aware fallback), the audio title on the right, and synchronized LRC lines below it. Up to three ordered tracks can appear together with progressively smaller type. The audio card does not expose the media path.
+- Video playback progress is saved per path in browser cookies and restored on return visits. Audio never reads or writes progress cookies, so audio playback cannot fail because of progress handling.
+- Videos with saved progress appear as played rows with a light-gray background and black/dark text.
+- Each item can store up to three ordered subtitle/LRC URLs (primary, secondary, tertiary), fetched through `/api/public/sub?track=0|1|2`. Audio displays all three as synchronized LRC/line lyrics; video currently uses the primary track (`track=0`) for its subtitle overlay. ASS/SSA is rendered with JASSUB, while other subtitle formats use WebVTT fallback.
+- Optional media proxying is controlled by `Proxy`, with `false` as the default. When enabled, video, audio, and proxied downloads use Worker streaming endpoints. Subtitle forwarding remains enabled independently.
+- Home-only disclaimer and configurable branding through `T`, `LT`, and `I`.
+- Dark (`Moon=sky`) and light (`Moon=gone`) themes. Both use `#FA8072` for navigation and path text.
+- Automatic English, Simplified Chinese, Japanese, and Traditional Chinese selection.
 
 ## Technology
 
 | Layer | Implementation |
 | --- | --- |
-| Framework | Astro 7 server output |
-| Runtime | Cloudflare Workers |
-| Persistent storage | Cloudflare D1 only; no KV binding is used |
-| Players | Native HTML5, Movi, JASSUB |
+| Application | Astro 7, server output |
+| Runtime | Cloudflare Workers / local Wrangler |
+| Metadata | Cloudflare D1, table `rp_lite_catalog` |
+| Players | Native HTML5 video/audio, Movi, JASSUB |
 | Validation | TypeScript, Astro Check, Miniflare smoke tests |
 
 ## Requirements
 
+### Deployment
+
+- A Cloudflare account and Wrangler authentication.
+- A D1 database, normally named `rp-lite`, bound to the Worker as `D1`.
+- `P` configured as a Cloudflare Secret for production admin access.
+
+### Local development
+
 - Node.js **24 LTS**
 - npm
-- A Cloudflare account for deployment
-- A Cloudflare D1 database
+- Git only when cloning or managing the source repository
+- No separately installed database server. Local D1 data is kept under `.wrangler/state`.
 
-## Quick start
+Wrangler/workerd ships native binaries. Local execution is most reliable on supported Windows, macOS, and mainstream x86_64/arm64 Linux environments. On Termux, Android version, CPU architecture, and the availability of a compatible workerd build can prevent startup; Termux support is therefore not guaranteed on every device.
 
-Run from the project directory:
+## Run locally
 
-```sh
-npm ci
-npm run local
+Local preview uses the fixed password `master-users`. It is only a development default and must not be treated as a production password.
+
+### Windows
+
+From PowerShell in the project directory:
+
+```powershell
+.\Run-Local.cmd
 ```
 
-On Windows, you can instead double-click [Local.cmd](Local.cmd). The launcher installs dependencies if needed, builds the application, and starts Wrangler on:
+`Run-Local.cmd` checks for Node.js, npm, Astro, and Wrangler. If required dependencies are missing, it installs production dependencies with `npm ci --omit=dev`, adds only the pinned local Wrangler runtime, and skips development/test-only packages; it then starts RP-Lite at <http://127.0.0.1:12423>.
 
-- Home: <http://127.0.0.1:12067>
-- Admin: <http://127.0.0.1:12067/setting>
+For the development preview workflow, `Local.cmd` is also retained. It checks dependencies, uses the default local port `12067`, and starts the same password-protected build:
 
-The first local password is `master-users` unless `P` has been set. Press `Ctrl+C` to stop the server. Local D1 state is kept under `.wrangler/state`.
+```powershell
+.\Local.cmd
+```
+
+### Linux
+
+Install Node.js 24 LTS and npm using your distribution's supported method, then run:
+
+```sh
+cd /path/to/RP-Lite
+npm ci --include=dev
+RP_HTTP_PORT=12423 npm run local
+```
+
+Open <http://127.0.0.1:12423>. Press `Ctrl+C` to stop the server.
+
+### Termux
+
+```sh
+pkg update
+pkg install nodejs-lts git
+cd /path/to/RP-Lite
+npm ci --include=dev
+RP_HTTP_PORT=12423 npm run local
+```
+
+If workerd cannot start, confirm that the Termux packages are current and test on a supported CPU architecture. A different local Node/Workers environment may be required when the native runtime is unsupported by the device.
+
+### Local data and ports
+
+- `Local.cmd`: development preview, default `127.0.0.1:12067`.
+- `Run-Local.cmd`: dependency-aware launcher, `127.0.0.1:12423`.
+- `npm run local`: builds the app, provisions `P=master-users`, and starts Wrangler.
+- Local D1 state: `.wrangler/state`.
+- If local storage starts empty, RP-Lite creates `rp_lite_catalog` when the catalog is first used.
+
+## Deploy to Cloudflare
+
+1. Authenticate Wrangler with your Cloudflare account.
+2. Create or choose a D1 database named `rp-lite`.
+3. Confirm that `wrangler.toml` binds it as `D1`.
+4. Review `[vars]`, especially `Proxy`, `T`, `LT`, `I`, and `Moon`.
+5. Run:
+
+```sh
+npm ci --include=dev
+npm run cf:deploy
+```
+
+`npm run cf:deploy` builds the project, generates or reuses an 8-character alphanumeric production password containing both letters and digits, writes it to Cloudflare Secret `P`, and deploys the Worker. The local copy is stored in `.wrangler/production-password`; keep that file private, back it up securely, or rotate the secret if it is lost or exposed. A production deployment without `P` cannot authenticate the administrator.
+
+The Worker name is `rp-lite` and the expected D1 database name is `rp-lite`. Cloudflare account and plan limits still apply to request bodies, Worker CPU/memory, subrequests, response time, and streaming.
+
+## Configuration
+
+`wrangler.toml` defines these variables:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `Proxy` | `false` | Accepts `true` or `false` (case-insensitive). `false` sends video/audio URLs directly to the visitor. `true` routes playback and downloads through Worker endpoints. Subtitle forwarding is not controlled by this value. |
+| `T` | `Lite` | Browser document title. |
+| `LT` | `Lite` | Visitor-facing text in the site header and settings brand. |
+| `I` | `/favicon.png` | Favicon path or URL. |
+| `Moon` | `sky` | `sky` enables the dark theme and `gone` enables the light theme. Both themes use `#FA8072` for path text. |
+| `P` | Unset in production | Admin password. `master-users` is injected only by local launchers; production uses a generated Secret. |
+| `D1` | Required binding | The only supported metadata store. There is no KV fallback. |
+
+Example:
+
+```toml
+[vars]
+Proxy = "false"
+T = "My Media"
+LT = "Media Library"
+I = "/favicon.png"
+Moon = "sky"
+```
 
 ## Add a mount
 
 1. Open `/setting` and sign in.
-2. Choose **Media** or **HTML**.
-3. Enter the public file name and an optional subfolder.
-4. For media, provide an HTTP(S) source URL. For video, you can also provide a subtitle URL.
-5. For HTML, paste the HTML content.
-6. Submit the form and open the generated path from the home page.
+2. Enter a file name and an optional subfolder.
+3. Enter a public HTTP(S) media URL.
+4. Optionally enter up to three ordered subtitle/LRC URLs (primary, secondary, tertiary). Audio displays all three tracks; video uses only the primary track. For video, enable **H5 / Movi** only when Movi playback is required.
+5. Submit the item and open its generated visitor path.
 
 | Field | Example |
 | --- | --- |
-| Type | Media |
 | Name | `episode-01.mkv` |
 | Subfolder | `Series/Season 1` |
 | Media URL | `https://media.example.com/episode-01.mkv` |
-| Subtitle URL | `https://media.example.com/episode-01.ass` |
+| Subtitle / LRC URLs | Up to three ordered URLs; audio displays all three, video uses the primary |
+| H5 / Movi | Enabled only when Movi playback is required |
 
-The public path becomes `/Series/Season 1/episode-01.mkv`. Adding another item with the same path updates that mount.
+The resulting visitor URL is `/Series/Season%201/episode-01.mkv`. Reusing the same folder and file name updates that catalog row. Paths under reserved roots such as `api`, `_astro`, `admin`, `setting`, and `_astro` internals are rejected.
 
-Video/audio type and player selection are inferred from the file extension, with the source URL used as a fallback. MP4 uses the native player; other video extensions use Movi. Actual codec support still depends on the browser and the media stream.
+## Playback and public APIs
 
-### File sizes
+When `Proxy=false`, the item resolves to its upstream media URL. When `Proxy=true`, RP-Lite selects an internal streaming endpoint:
 
-The database stores the upstream size as an integer number of bytes when the source reports `Content-Length` or `Content-Range`. The probe has a short timeout and never prevents a mount from being created. If the size cannot be determined, the visitor page shows a dash. The visitor browser no longer performs a separate size probe for every file.
-
-For an existing Lite database, RP Lite checks the `rp_pseudo_links` table and adds the `size` column automatically when it is missing. Full mode can read older tables that do not have a `size` column; those entries simply have no stored size.
-
-## Configuration
-
-Configuration can be supplied through Cloudflare bindings, `wrangler.toml`, `.dev.vars`, or `.env`.
-
-| Name | Type | Required | Default | Purpose |
-| --- | --- | --- | --- | --- |
-| `D1` | D1 binding | Yes | None | The only supported metadata store. If the binding is missing, storage operations fail instead of falling back to KV. |
-| `P` | Worker secret | Yes in production | `master-users` | Shared admin password. Replace the fallback before exposing the site. |
-| `VER` | Worker variable | No | `lite` | `lite` enables management; `full` makes an existing D1 catalog read-only. |
-| `Proxy` | Worker variable | No | `false` | Controls Worker proxying for video and audio playback and downloads. It does not disable subtitle forwarding. Only `true` and `false` are accepted, case-insensitively. |
-| `T` | Worker variable | No | `Lite` | HTML document title used by visitor and settings pages. |
-| `LT` | Worker variable | No | `Lite` | Visitor-facing brand text in the top bar and settings header. |
-| `I` | Worker variable | No | `/favicon.png` | Favicon URL/path. |
-
-A local override file can look like this:
-
-```dotenv
-P=replace-with-a-long-random-password
-VER=lite
-Proxy=false
-T=RP Lite
-LT=Lite
-I=/favicon.png
-```
-
-`npm run local` loads `.env` and `.dev.vars`. Both files are ignored by Git and should never contain committed credentials.
-
-### Proxy behavior
-
-When `Proxy=false`, the public playback URL and download URL are the inserted upstream URL. The video/audio proxy routes return `403`, and no video or audio bytes pass through the Worker.
-
-When `Proxy=true`, generated playback URLs use `/api/v2/video/*`, `/api/v5/video/*`, or `/api/v2/voice/*`, and downloads use `/api/public/download/*`. This is useful when the upstream requires the Worker to forward range requests, redirects, or response headers. The upstream service must still be reachable from Cloudflare.
-
-Subtitle text is always retrieved through `/api/public/sub`, so subtitle playback continues to work when `Proxy=false`. The browser normalizes the returned ASS/WebVTT text before rendering it.
-
-## Storage modes
-
-### Lite mode
-
-Set `VER=lite` or leave `VER` unset. This is the normal management mode.
-
-- Reads and writes the `rp_pseudo_links` table in D1.
-- Creates the table automatically when it is first accessed.
-- Adds a missing `size` column to older Lite tables without manual SQL.
-- Supports adding, updating, and deleting video, audio, and HTML mounts.
-- Does not read or write Workers KV.
-
-### Full mode
-
-Set `VER=full` to expose an existing catalog read-only.
-
-- Lists and serves video and audio entries from D1.
-- Rejects create, update, and delete requests.
-- Does not initialize or alter the database schema.
-- Works with legacy Full tables that do not contain a `size` column; size display is then omitted.
-- Does not enumerate or migrate KV-backed mounts. A KV dataset is not read by RP Lite.
-
-Set `VER` in the Cloudflare dashboard, in `[vars]` in `wrangler.toml`, or in `.dev.vars` for local testing.
-
-## Disclaimer visibility
-
-The disclaimer and rights notice is rendered only on the default home page (`/`). Virtual folders, media pages, HTML pages, and `/setting` do not render the footer. This keeps the notice available where visitors enter the site without repeating it on every child page.
-
-The Simplified Chinese notice uses the following wording:
-
-> 网站管理者或许将在收到通知后核实，并在适当情况下移除相关条目或停止提供访问。
->
-> 本站使用公共仓库提供的模板独立搭建。
-
-The English and Japanese interfaces contain equivalent translations.
-
-## Deploy to Cloudflare
-
-1. Install dependencies and sign in:
-
-   ```sh
-   npm ci
-   npx wrangler login
-   ```
-
-2. Create the D1 database:
-
-   ```sh
-   npx wrangler d1 create re-play
-   ```
-
-3. Add the returned database ID to `wrangler.toml` while keeping the binding name as `D1`. A complete configuration looks like this:
-
-   ```toml
-   name = "rp"
-   compatibility_date = "2026-11-10"
-   keep_vars = true
-
-   [vars]
-   VER = "lite"
-   Proxy = "false"
-   T = "Lite"
-   LT = "Lite"
-   I = "/favicon.png"
-
-   [[d1_databases]]
-   binding = "D1"
-   database_name = "re-play"
-   database_id = "<DATABASE_ID>"
-   ```
-
-   Do not add a KV namespace binding. RP Lite does not require or use one.
-
-4. Build and deploy:
-
-   ```sh
-   npm run cf:deploy
-   ```
-
-5. Set the admin password secret and restart or redeploy the Worker if the platform requests it:
-
-   ```sh
-   npx wrangler secret put P
-   ```
-
-6. Open `https://<your-worker-domain>/setting`, sign in, and verify that a mount can be created.
-
-> [!CAUTION]
-> Never expose a public deployment with the default password. Use a long, unique value for `P`, enable HTTPS, and rotate the secret if it may have leaked.
-
-## Routes
-
-| Route | Description |
+| Route | Use |
 | --- | --- |
-| `/` | Root media browser and the only page that shows the disclaimer |
-| `/<virtual-path>` | Virtual folder, media page, or mounted HTML page |
-| `/setting` | Admin login and mount management |
-| `/api/v2/video/*` | Native MP4 playback proxy; requires `Proxy=true` |
-| `/api/v5/video/*` | Movi-backed video playback proxy; requires `Proxy=true` |
-| `/api/v2/voice/*` | Audio playback proxy; requires `Proxy=true` |
-| `/api/public/download/*` | Download proxy; requires `Proxy=true` |
-| `/api/public/list` | Internal folder and search API |
-| `/api/public/item` | Internal item lookup API |
-| `/api/public/sub` | Subtitle retrieval and normalization; available in both proxy modes |
+| `/api/v2/video/...` | Proxied native/MP4-style video path. |
+| `/api/v5/video/...` | Proxied Movi video path, used for non-MP4 media and H5/Movi-forced video. |
+| `/api/v2/voice/...` | Proxied audio path. |
+| `/api/public/download/...` | Proxied download path when proxying is enabled. |
+| `/api/public/sub?path=...&track=0\|1\|2` | Forwards the selected ordered subtitle/LRC track regardless of `Proxy`. |
+| `/api/public/list` | Directory and branch search data. |
+| `/api/public/item` | One public item descriptor. |
+| `/api/public/locale` | UI translations. |
+| `/api/public/geo` | Country-to-language fallback lookup. |
+| `/api/public/font/*` | Subtitle font assets. |
 
-When `Proxy=false`, the four playback/download proxy routes return `403`. The internal JSON lookup and subtitle routes remain available for the browser UI.
+The public item response includes `sizeUrl`, which remains the original media URL even when playback is proxied. This lets the visitor request size information directly from the source; the Worker only tells the browser where to request it.
 
-The first path segment of a mount cannot use these reserved names: `api`, `_astro`, `favicon.png`, `admin`, `table`, `setting`, `re`, `local`, `tree`, or `setup`.
+Subtitle requests are fetched upstream by the Worker with URL and redirect validation. `track=0`, `track=1`, and `track=2` map to primary, secondary, and tertiary URLs. Audio requests all three for synchronized LRC display; video requests only `track=0`. The proxy setting applies only to video and audio playback/downloads, not to subtitle forwarding.
 
-## Scripts
+## Visitor behavior
+
+- **Sizes:** the browser probes up to four sources concurrently, caches results, and displays `—` if CORS, HEAD, or range probing does not expose a usable size.
+- **Playback progress:** saved in browser cookies per video path for this browser/domain. Audio is excluded entirely. A video with saved progress is styled as a played row.
+- **Disclaimer:** only the default home page renders the disclaimer and copyright notice. Folder, media, and settings pages do not duplicate it.
+- **Language:** a saved preference wins; otherwise the browser language is used; otherwise `/api/public/geo` performs a country-to-language fallback. The supported languages are English, Simplified Chinese, Japanese, and Traditional Chinese.
+- **Theme:** `Moon=sky` is dark and `Moon=gone` is light; both use `#FA8072` path text. The audio card has no extra black stage and hides duplicate title, type, size, and path metadata below the player.
+
+## Limits and security
+
+- RP-Lite does not impose an application-level limit on JSON request bodies, media URL length, or subtitle URL length. Cloudflare's platform limits still apply.
+- HTML and description mounts are not supported. Legacy HTML/description fields are not used by this edition.
+- The catalog form caps a file name at 180 characters and a folder path at 1,000 characters. Search text is capped at 100 characters; branch search returns at most 300 entries.
+- Upstream subtitle bodies have a 10 MiB safety cap. Media streams do not have an RP-Lite byte cap.
+- No Cloudflare rate-limiting rules are preconfigured for `/api/public/sub` or other public routes. Add edge rules in Cloudflare if abuse protection is needed.
+- Admin authentication uses an HMAC-SHA256 signed, HTTP-only cookie with a 2-hour lifetime (`Max-Age=7200`), `SameSite=Lax`, and `Secure` on HTTPS. Mutating requests validate same-origin `Origin` when present.
+- Public media URLs must use HTTP(S). Credentials, localhost/private-network hosts, metadata hosts, and unsafe redirect targets are rejected.
+- URL checks are hostname/IP based and do not resolve every DNS name before an outbound request. Add egress controls if DNS-rebinding protection is required.
+- Proxy mode is intended for personal deployment workflows, not as a CDN, DRM system, or access-control layer. Upstream CORS, authentication, range support, availability, and bandwidth policies still apply.
+- Do not deploy with `P=master-users`. Use the generated production Secret.
+
+## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `npm run local` | Build and start the local Worker at `127.0.0.1:12067` |
-| `npm run dev` | Build and start the development Worker |
-| `npm run build` | Run Astro/TypeScript checks and build the Cloudflare output |
-| `npm test` | Run Lite, proxy-enabled, and Full smoke tests against the built output |
-| `npm run preview` | Start Wrangler from the built configuration |
-| `npm run cf:deploy` | Build and deploy with Wrangler |
+| `npm run local` | Build, inject `master-users`, and start the local Worker on `RP_HTTP_PORT` (default `12067`). |
+| `npm run dev` | Build and run the development Worker workflow. |
+| `npm run build` | Run Astro/TypeScript checks and build for Cloudflare. |
+| `npm test` | Run the Miniflare smoke suite for auth, independent D1 storage, proxying, subtitles, sizes, and i18n. |
+| `npm run preview` | Start the built Worker with `P=master-users`. |
+| `npm run cf:deploy` | Build, generate/reuse the production password, write Secret `P`, and deploy. |
 
-Run `npm run build && npm test` after changes. The smoke suite uses isolated local D1 databases and verifies both proxy modes plus Full-mode compatibility.
+Run `npm run build` and `npm test` after changes.
 
 ## Project structure
 
 ```text
 src/
-  components/Browser.astro       Media browser, players, and size rendering
-  layouts/SiteShell.astro        Shared shell, title/icon, and root disclaimer
-  lib/                           D1 access, mounts, proxy, subtitles, i18n
-  pages/index.astro              Root browser page
-  pages/[...path].astro          Virtual folder and media routes
-  pages/setting.astro            Admin UI
-  pages/api/                     Admin, public, and playback APIs
-public/                          Favicon and subtitle font assets
+  components/Browser.astro       Browser, players, size probes, progress UI
+  layouts/SiteShell.astro        Shared shell, branding, theme, home disclaimer
+  lib/catalog.ts                 Independent D1 catalog and public projection
+  lib/cloudflare.ts              Worker variables and bindings
+  lib/upstream.ts                Public URL validation and safe fetches
+  lib/locales.ts                 Language detection and UI strings
+  pages/index.astro              Visitor home
+  pages/[...path].astro          Virtual folders and media pages
+  pages/setting.astro            Admin catalog management
+  pages/api/                     Admin, public, and proxy endpoints
 scripts/local.mjs                Local launcher
-scripts/smoke-test.mjs           Lite, proxy, and Full integration smoke tests
-wrangler.toml                    Worker, variables, and D1 configuration
+scripts/deploy.mjs               Production password and deploy helper
+scripts/smoke-test.mjs           Integration tests
+public/                          Favicon and subtitle font assets
+wrangler.toml                    Worker, variables, and D1 binding
 ```
 
-## Security and limitations
+## Tests
 
-- Admin authentication uses one shared password and an HTTP-only cookie. Use a strong `P`, serve the site over HTTPS, and do not reuse the password elsewhere.
-- The Worker does not mirror media into R2 or D1. Availability, access controls, and bandwidth limits of the upstream source still apply.
-- HTML content is placed in a sandboxed iframe, but mounted HTML can still execute scripts and submit forms inside that sandbox. Mount only trusted content.
-- Playback compatibility depends on the browser, media container/codecs, upstream CORS/range behavior, and network conditions.
-- A failed size probe only affects the displayed size; it does not block catalog creation or playback.
-- With `Proxy=false`, the browser may be subject to the upstream source's CORS, range, and authentication policies for video and audio. Use `Proxy=true` when those media requests need to be forwarded through the Worker. Subtitles are forwarded through the Worker independently of `Proxy`.
-- Proxy behavior is intended for normal personal deployments; it is not a CDN, a DRM system, or an access-control service for upstream media.
-- There is no KV compatibility layer. Back up and migrate any old KV data separately if you are moving from an older deployment.
+The smoke suite creates its own fixture catalog and verifies that the independent schema is used and that legacy Full-table objects and records remain untouched. It also covers authentication, cookie lifetime, proxy modes, v2/v5 routing, three ordered subtitle/LRC tracks, audio metadata behavior, visitor-size URLs, language selection, and home-only disclaimer rendering.
+
+The intended compatibility boundary is explicit: RP-Lite is the writable, independent edition; **RP-Lite-Compat** is the separate read-only edition for an existing Full database.
 
 ## License
 
-Released under the [MIT License](LICENSE). Copyright (c) 2026 lircia.
+[MIT License](LICENSE). Copyright (c) 2026 lircia.

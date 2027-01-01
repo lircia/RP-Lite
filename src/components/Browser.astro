@@ -1,7 +1,7 @@
 ---
 import SiteShell from "../layouts/SiteShell.astro";
 
-import { allItems, listItems, publicItem } from "@lib/pseudo";
+import { itemsUnder, listItems, publicItem } from "@lib/catalog";
 import { getEnv } from "@lib/cloudflare";
 import { languages } from "@lib/locales";
 import { displayPath, visitorUrl } from "@lib/mount-path";
@@ -12,7 +12,11 @@ interface Props {
   proxy?: boolean;
 }
 const env = await getEnv(Astro);
-const { currentPath = "/root", initial = listItems(await allItems(env), "/root", "", env.Proxy).items, proxy = env.Proxy } = Astro.props;
+const moviTheme = env.Moon === "sky" ? "dark" : "light";
+const moviColors = env.Moon === "sky"
+  ? "linear-gradient(110deg, #20252d, #11151b) #11151b"
+  : "linear-gradient(110deg, #FFFAFA, #F0FFFF) #F0FFFF";
+const { currentPath = "/root", initial = listItems(await itemsUnder(env, "/root"), "/root", "", env.Proxy).items, proxy = env.Proxy } = Astro.props;
 const segments = displayPath(currentPath).split("/").filter(Boolean);
 const crumbs = segments.map((part, index) => ({
   text: "/" + part,
@@ -21,7 +25,7 @@ const crumbs = segments.map((part, index) => ({
 }));
 ---
 
-<SiteShell title={env.T} icon={env.I} showDisclaimer={currentPath === "/root"}>
+<SiteShell title={env.T} icon={env.I} moon={env.Moon} showDisclaimer={currentPath === "/root"}>
   <main id="browser" data-path={currentPath} data-initial={JSON.stringify(initial)} data-proxy={String(proxy)}>
     <header class="topbar">
       <nav class="breadcrumbs" aria-label="Breadcrumb">
@@ -53,12 +57,28 @@ const crumbs = segments.map((part, index) => ({
     <section id="mediaView" class="player-page" hidden>
       <div class="player-stage">
         <video id="nativeVideo" controls playsinline preload="metadata" hidden></video>
-        <movi-player id="moviVideo" controls playsinline preload="metadata" fallback="native" theme="light"
-          themecolor="linear-gradient(110deg, #FFFAFA, #F0FFFF) #F0FFFF" fastseek="gestures"
+        <movi-player id="moviVideo" controls playsinline preload="metadata" fallback="native" theme={moviTheme}
+          themecolor={moviColors} fastseek="gestures"
           controlslist="nocrop noaspect nocenterplay noambient" subtitlesize="0.6"
           subtitlecolor="#FFFFFF" subtitlebg="0" style="--movi-subtitle-size: 0.6; --movi-menu-scale: 0.9;" hidden></movi-player>
-        <audio id="audioPlayer" controls preload="metadata" hidden></audio>
-        <iframe id="htmlFrame" title="HTML content" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" hidden></iframe>
+        <div id="audioCard" class="audio-card" hidden>
+          <div class="audio-cover-shell">
+            <img id="audioCover" class="audio-cover" alt="" decoding="async" hidden />
+            <div id="audioCoverFallback" class="audio-cover-fallback" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="15" r="2.5"/></svg>
+            </div>
+          </div>
+          <div class="audio-copy">
+            <span id="audioKind" class="audio-kind" data-i18n="audio">Audio</span>
+            <h2 id="audioTitle"></h2>
+            <div id="audioLyrics" class="audio-lyrics" aria-live="polite" hidden>
+              <p id="audioLyricPrimary" class="audio-lyric audio-lyric-primary" hidden></p>
+              <p id="audioLyricSecondary" class="audio-lyric audio-lyric-secondary" hidden></p>
+              <p id="audioLyricTertiary" class="audio-lyric audio-lyric-tertiary" hidden></p>
+            </div>
+            <audio id="audioPlayer" controls preload="metadata"></audio>
+          </div>
+        </div>
       </div>
       <div class="media-info">
         <div>
@@ -80,15 +100,22 @@ const crumbs = segments.map((part, index) => ({
 
   <script>
     import { setupLanguage } from "@lib/locales";
+    import { extractAudioCover } from "@lib/audio-cover";
+    import { lyricAt, parseLyrics, type LyricCue } from "@lib/audio-lyrics";
     import { parentPath, visitorUrl, type PseudoKind } from "@lib/mount-path";
     import type { MoviElement } from "movi-player/element";
-    type NodeItem = { name: string; path: string; isDir: boolean; kind?: PseudoKind; updatedAt?: string; size?: number; download?: string };
-    type MediaItem = { name: string; path: string; kind: PseudoKind; url: string; download?: string; sub: boolean; movi: boolean; size?: number; description?: string };
+    type NodeItem = { name: string; path: string; isDir: boolean; kind?: PseudoKind; updatedAt?: string; sizeUrl?: string; download?: string };
+    type MediaItem = { name: string; path: string; kind: PseudoKind; url: string; download?: string; sub: boolean; subtitleCount?: number; movi: boolean; h5?: boolean; sizeUrl?: string };
+    type VideoMedia = HTMLVideoElement | MoviElement;
+    type SavedProgress = { p: string; t: number; d?: number; e?: number };
 
     const page = document.querySelector<HTMLElement>("#browser")!;
     const currentPath = page.dataset.path || "/root";
     const initial = JSON.parse(page.dataset.initial || "[]") as NodeItem[] | MediaItem;
     let subtitleObjectUrl = "";
+    let audioCoverObjectUrl = "";
+    let audioLoadVersion = 0;
+    let audioLyricTracks: Array<LyricCue[] | undefined> = [];
     const proxy = page.dataset.proxy === "true";
 
     const directoryView = document.querySelector<HTMLElement>("#directoryView")!;
@@ -99,17 +126,31 @@ const crumbs = segments.map((part, index) => ({
     const rows = document.querySelector<HTMLElement>("#rows")!;
     const empty = document.querySelector<HTMLElement>("#empty")!;
     const nativeVideo = document.querySelector<HTMLVideoElement>("#nativeVideo")!;
+    const audioCard = document.querySelector<HTMLElement>("#audioCard")!;
     const moviVideo = document.querySelector("#moviVideo") as MoviElement;
     const audioPlayer = document.querySelector<HTMLAudioElement>("#audioPlayer")!;
-    const htmlFrame = document.querySelector<HTMLIFrameElement>("#htmlFrame")!;
+    const audioTitle = document.querySelector<HTMLElement>("#audioTitle")!;
+    const audioCover = document.querySelector<HTMLImageElement>("#audioCover")!;
+    const audioCoverFallback = document.querySelector<HTMLElement>("#audioCoverFallback")!;
+    const audioLyricNodes = [
+      document.querySelector<HTMLElement>("#audioLyricPrimary")!,
+      document.querySelector<HTMLElement>("#audioLyricSecondary")!,
+      document.querySelector<HTMLElement>("#audioLyricTertiary")!
+    ];
+    const audioLyrics = document.querySelector<HTMLElement>("#audioLyrics")!;
     const downloadUrl = (item: { path: string; download?: string }) => item.download || (proxy ? "/api/public/download" + visitorUrl(item.path) : "");
     let displayed: NodeItem[] = [];
+    let activeItem: MediaItem | null = Array.isArray(initial) ? null : initial;
+    let progressStamp = 0;
+    let lastProgressPath = "";
+    let lastProgressTime = -1;
+    let mediaMetaKind = "";
+    let mediaMetaSize: number | undefined;
+    let mediaMetaSettled = true;
     const t = setupLanguage(() => {
       if (!directoryView.hidden) showDirectory(displayed, searchInput.value);
-      if (!Array.isArray(initial)) {
-        const kind = t(initial.kind);
-        document.querySelector("#mediaMeta")!.textContent = initial.size === undefined ? kind : `${kind} · ${formatSize(initial.size)}`;
-      }
+      if (activeItem) renderMediaMeta();
+      if (activeItem?.kind === "audio") renderAudioLyrics();
     });
 
     function formatTime(value?: string) {
@@ -129,6 +170,167 @@ const crumbs = segments.map((part, index) => ({
       return `${amount.toFixed(2)} ${units[unit]}`;
     }
 
+    const sizeProbes = new Map<string, Promise<number | undefined>>();
+    const sizeQueue: Array<() => void> = [];
+    let activeSizeProbes = 0;
+
+    function acquireSizeSlot() {
+      if (activeSizeProbes < 4) {
+        activeSizeProbes += 1;
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => sizeQueue.push(resolve));
+    }
+
+    function releaseSizeSlot() {
+      const next = sizeQueue.shift();
+      if (next) next();
+      else activeSizeProbes -= 1;
+    }
+
+    function sizeFromHeaders(headers: Headers) {
+      const rangeTotal = headers.get("content-range")?.match(/\/\s*(\d+)\s*$/)?.[1];
+      const length = rangeTotal ?? headers.get("content-length");
+      if (!length || !/^\d+$/.test(length)) return undefined;
+      const size = Number(length);
+      return Number.isSafeInteger(size) && size >= 0 ? size : undefined;
+    }
+
+    function probeSize(url?: string): Promise<number | undefined> {
+      if (!url) return Promise.resolve(undefined);
+      const cached = sizeProbes.get(url);
+      if (cached) return cached;
+      const pending = (async () => {
+        await acquireSizeSlot();
+        try {
+          let response = await fetch(url, {
+            method: "HEAD",
+            mode: "cors",
+            credentials: "omit",
+            referrerPolicy: "no-referrer"
+          });
+          let size = sizeFromHeaders(response.headers);
+          if (size !== undefined) return size;
+
+          response = await fetch(url, {
+            method: "GET",
+            mode: "cors",
+            credentials: "omit",
+            referrerPolicy: "no-referrer",
+            headers: { Range: "bytes=0-0" }
+          });
+          size = sizeFromHeaders(response.headers);
+          await response.body?.cancel().catch(() => {});
+          return size;
+        } catch {
+          return undefined;
+        } finally {
+          releaseSizeSlot();
+        }
+      })();
+      sizeProbes.set(url, pending);
+      return pending;
+    }
+
+    function renderMediaMeta() {
+      if (!activeItem) return;
+      const kind = t(mediaMetaKind || activeItem.kind);
+      const suffix = mediaMetaSettled ? (mediaMetaSize === undefined ? "" : ` · ${formatSize(mediaMetaSize)}`) : " · …";
+      document.querySelector("#mediaMeta")!.textContent = kind + suffix;
+    }
+
+    const cookie = {
+      get(name: string) {
+        const value = document.cookie.split("; ").find((part) => part.startsWith(name + "="))?.slice(name.length + 1);
+        if (!value) return "";
+        try { return decodeURIComponent(value); } catch { return ""; }
+      },
+      set(name: string, value: string, age = 31536000) {
+        document.cookie = name + "=" + encodeURIComponent(value) + "; Path=/; Max-Age=" + age + "; SameSite=Lax";
+      }
+    };
+
+    function parseProgress(raw: string): SavedProgress | null {
+      try {
+        const value = JSON.parse(raw) as SavedProgress;
+        return typeof value?.p === "string" && Number.isFinite(value?.t) ? value : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function progressKey(path: string) {
+      let a = 2166136261;
+      let b = 5381;
+      for (let i = 0; i < path.length; i += 1) {
+        const code = path.charCodeAt(i);
+        a = Math.imul(a ^ code, 16777619);
+        b = Math.imul(b, 33) ^ code;
+      }
+      return `rp_p_${(a >>> 0).toString(36)}_${(b >>> 0).toString(36)}`;
+    }
+
+    function readProgress(path: string) {
+      const current = parseProgress(cookie.get(progressKey(path)));
+      if (current?.p === path) return current;
+      const legacy = parseProgress(cookie.get("rp_p"));
+      if (legacy?.p !== path) return null;
+      cookie.set(progressKey(path), JSON.stringify(legacy));
+      cookie.set("rp_p", "", 0);
+      return legacy;
+    }
+
+    function activeVideo() {
+      return activeItem?.movi ? moviVideo : nativeVideo;
+    }
+
+    function markPlayed(path: string) {
+      for (const row of rows.querySelectorAll<HTMLElement>(".file-row")) {
+        if (row.dataset.path === path) row.classList.add("is-played");
+      }
+    }
+
+    function saveProgress(force = false, complete = false) {
+      // Playback progress is intentionally video-only. Audio never reads or
+      // writes these cookies and therefore cannot fail on progress handling.
+      if (!activeItem || activeItem.kind !== "video") return;
+      const media = activeVideo();
+      if (!Number.isFinite(media.currentTime)) return;
+      const now = Date.now();
+      const currentTime = Math.max(0, media.currentTime);
+      if (!force && now - progressStamp < 1000) return;
+      if (!force && lastProgressPath === activeItem.path && Math.abs(currentTime - lastProgressTime) < 0.01) return;
+      const duration = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : undefined;
+      const ended = Boolean(duration && (complete || media.ended || duration - media.currentTime <= 3));
+      if (!ended && currentTime <= 0) return;
+      const value: SavedProgress = {
+        p: activeItem.path,
+        t: Math.round((ended && duration ? duration : currentTime) * 100) / 100
+      };
+      if (duration) value.d = Math.round(duration * 100) / 100;
+      if (ended) value.e = 1;
+      cookie.set(progressKey(activeItem.path), JSON.stringify(value));
+      progressStamp = now;
+      lastProgressPath = activeItem.path;
+      lastProgressTime = currentTime;
+      if (value.t > 0) markPlayed(activeItem.path);
+    }
+
+    function restoreProgress(media: VideoMedia) {
+      if (!activeItem || activeItem.kind !== "video") return;
+      const saved = readProgress(activeItem.path);
+      if (!saved || saved.t <= 0) return;
+      const duration = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : undefined;
+      media.currentTime = duration ? (saved.e ? duration : Math.min(saved.t, duration)) : saved.t;
+    }
+
+    function bindVideoProgress(media: VideoMedia) {
+      media.addEventListener("loadedmetadata", () => restoreProgress(media));
+      media.addEventListener("timeupdate", () => saveProgress());
+      media.addEventListener("seeked", () => saveProgress(true));
+      media.addEventListener("pause", () => saveProgress(true));
+      media.addEventListener("ended", () => saveProgress(true, true));
+    }
     function fileIcon(item: NodeItem) {
       if (item.isDir) return '<svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/></svg>';
       if (item.kind === "video") return '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="m10 8 6 4-6 4z"/></svg>';
@@ -139,6 +341,10 @@ const crumbs = segments.map((part, index) => ({
     function createRow(item: NodeItem) {
       const row = document.createElement("div");
       row.className = "file-row";
+      row.dataset.path = item.path;
+      if (!item.isDir && item.kind === "video" && (readProgress(item.path)?.t ?? 0) > 0) {
+        row.classList.add("is-played");
+      }
       const name = document.createElement("a");
       name.className = "file-name";
       name.href = visitorUrl(item.path);
@@ -157,12 +363,13 @@ const crumbs = segments.map((part, index) => ({
       if (item.updatedAt) time.dateTime = item.updatedAt;
       const size = document.createElement("span");
       size.className = "file-size";
-      size.textContent = item.isDir ? "" : formatSize(item.size);
+      size.textContent = item.isDir ? "" : "…";
+      if (!item.isDir) void probeSize(item.sizeUrl).then((value) => { size.textContent = formatSize(value); });
       const action = document.createElement("a");
       action.className = "download-action";
       action.href = downloadUrl(item);
       action.download = item.name;
-      action.hidden = item.isDir || item.kind === "html";
+      action.hidden = item.isDir;
       action.title = `${t("download")} ${item.name}`;
       action.setAttribute("aria-label", `${t("download")} ${item.name}`);
       action.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.35 10.04A7.49 7.49 0 0 0 5.02 8.1 5.99 5.99 0 0 0 6 20h13a5 5 0 0 0 .35-9.96ZM13 13h3l-4 4-4-4h3V9h2z"/></svg>';
@@ -175,6 +382,7 @@ const crumbs = segments.map((part, index) => ({
 
     function showDirectory(items: NodeItem[], query = "") {
       displayed = items;
+      page.classList.remove("is-audio");
       rows.replaceChildren();
       if (currentPath !== "/root" && !query) {
         rows.appendChild(createRow({ name: "..", path: parentPath(currentPath), isDir: true }));
@@ -185,25 +393,89 @@ const crumbs = segments.map((part, index) => ({
       errorView.hidden = true;
     }
 
+    function releaseAudioCover() {
+      if (audioCoverObjectUrl) URL.revokeObjectURL(audioCoverObjectUrl);
+      audioCoverObjectUrl = "";
+      audioCover.removeAttribute("src");
+      audioCover.alt = "";
+      audioCover.hidden = true;
+      audioCoverFallback.hidden = false;
+    }
+
+    function renderAudioLyrics(time = audioPlayer.currentTime) {
+      let hasVisibleLyric = false;
+      for (const [index, node] of audioLyricNodes.entries()) {
+        const text = audioLyricTracks[index] ? lyricAt(audioLyricTracks[index]!, time) : "";
+        node.textContent = text;
+        node.hidden = !text;
+        hasVisibleLyric ||= Boolean(text);
+      }
+      audioLyrics.hidden = !hasVisibleLyric;
+    }
+
+    async function loadAudioLyrics(item: MediaItem, version: number) {
+      const count = Math.min(3, Math.max(0, item.subtitleCount ?? (item.sub ? 1 : 0)));
+      const texts = await Promise.all(Array.from({ length: count }, async (_, track) => {
+        try {
+          const response = await fetch(
+            "/api/public/sub?path=" + encodeURIComponent(item.path) + "&track=" + track,
+            { headers: { accept: "text/plain" } }
+          );
+          return response.ok ? await response.text() : "";
+        } catch {
+          return "";
+        }
+      }));
+      if (version !== audioLoadVersion) return;
+      audioLyricTracks = texts.map((text) => {
+        const cues = parseLyrics(text);
+        return cues.length ? cues : undefined;
+      });
+      renderAudioLyrics();
+    }
+
     async function showMedia(item: MediaItem) {
+      const mediaVersion = ++audioLoadVersion;
       searchForm.hidden = true;
+      page.classList.toggle("is-audio", item.kind === "audio");
       mediaView.hidden = false;
+      mediaView.dataset.kind = item.kind;
       document.querySelector("#mediaTitle")!.textContent = item.name;
-      const kind = t(item.kind);
-      document.querySelector("#mediaMeta")!.textContent = item.size === undefined ? kind : `${kind} · ${formatSize(item.size)}`;
+      mediaMetaKind = item.kind;
+      mediaMetaSize = undefined;
+      mediaMetaSettled = !item.sizeUrl;
+      renderMediaMeta();
+      if (item.sizeUrl) {
+        void probeSize(item.sizeUrl).then((value) => {
+          mediaMetaSize = value;
+          mediaMetaSettled = true;
+          renderMediaMeta();
+        });
+      }
       document.querySelector<HTMLAnchorElement>("#backLink")!.href = visitorUrl(parentPath(item.path));
       const download = document.querySelector<HTMLAnchorElement>("#downloadLink")!;
       download.href = downloadUrl(item);
-      download.hidden = item.kind === "html";
-
-      if (item.kind === "html") {
-        htmlFrame.srcdoc = item.description || "";
-        htmlFrame.hidden = false;
-        return;
-      }
       if (item.kind === "audio") {
+        releaseAudioCover();
+        audioLyricTracks = [];
+        renderAudioLyrics(0);
+        audioTitle.textContent = item.name;
         audioPlayer.src = item.url;
-        audioPlayer.hidden = false;
+        audioPlayer.load();
+        audioCard.hidden = false;
+        void extractAudioCover(item.sizeUrl || item.url).then((cover) => {
+          if (!cover || mediaVersion !== audioLoadVersion) return;
+          audioCoverObjectUrl = URL.createObjectURL(cover);
+          audioCover.src = audioCoverObjectUrl;
+          audioCover.alt = item.name;
+          audioCover.hidden = false;
+          audioCoverFallback.hidden = true;
+        });
+        if (item.sub || item.subtitleCount) {
+          void loadAudioLyrics(item, mediaVersion);
+        } else {
+          renderAudioLyrics(0);
+        }
         return;
       }
       const label = t("subtitleTrack");
@@ -221,8 +493,10 @@ const crumbs = segments.map((part, index) => ({
         `;
         moviVideo.shadowRoot?.appendChild(style);
         if (item.sub) moviVideo.addEventListener("loadedmetadata", () => { void installSubtitles(); }, { once: true });
+        bindVideoProgress(moviVideo);
         moviVideo.src = item.url;
       } else {
+        bindVideoProgress(nativeVideo);
         nativeVideo.src = item.url;
         nativeVideo.hidden = false;
         if (item.sub) void installSubtitles();
@@ -230,7 +504,7 @@ const crumbs = segments.map((part, index) => ({
 
       async function installSubtitles() {
         try {
-          const response = await fetch("/api/public/sub?path=" + encodeURIComponent(item.path));
+          const response = await fetch("/api/public/sub?path=" + encodeURIComponent(item.path) + "&track=0");
           if (!response.ok) return;
           const raw = await response.text();
           const { installAss, subtitleToVtt, isAss } = await import("@lib/subtitles");
@@ -277,56 +551,103 @@ const crumbs = segments.map((part, index) => ({
         if (!request.signal.aborted) showDirectory(data.items, query);
       } catch { if (!request.signal.aborted) showError(); }
     });
-    window.addEventListener("pagehide", (event) => { if (!event.persisted && subtitleObjectUrl) URL.revokeObjectURL(subtitleObjectUrl); });
+    for (const event of ["play", "playing"]) audioPlayer.addEventListener(event, () => audioCard.classList.add("is-playing"));
+    for (const event of ["pause", "ended", "emptied"]) audioPlayer.addEventListener(event, () => audioCard.classList.remove("is-playing"));
+    for (const event of ["timeupdate", "seeked"]) audioPlayer.addEventListener(event, () => renderAudioLyrics(audioPlayer.currentTime));
+    window.addEventListener("pagehide", (event) => {
+      saveProgress(true);
+      if (!event.persisted && subtitleObjectUrl) URL.revokeObjectURL(subtitleObjectUrl);
+      if (!event.persisted && audioCoverObjectUrl) URL.revokeObjectURL(audioCoverObjectUrl);
+    });
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveProgress(true); });
     if (Array.isArray(initial)) showDirectory(initial);
     else void showMedia(initial).catch(showError);
   </script>
 
   <style>
-    :global(html), :global(body) { min-width: 320px; min-height: 100%; margin: 0; background: #3e3e3e; color: #f7f7f7; font-family: Arial, Helvetica, sans-serif; }
+    :global(html), :global(body) { min-width: 320px; min-height: 100%; margin: 0; background: var(--rp-bg, #3e3e3e); color: var(--rp-text, #f7f7f7); font-family: Arial, Helvetica, sans-serif; }
     a { color: inherit; }
-    .topbar { position: sticky; top: 0; z-index: 20; display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 240px) auto; align-items: center; gap: 18px; min-height: 58px; padding: 0 max(24px, calc((100vw - 980px) / 2)); background: #1d1d1d; box-shadow: 0 2px 8px #0005; }
+    .topbar { position: sticky; top: 0; z-index: 20; display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 240px) auto; align-items: center; gap: 18px; min-height: 58px; padding: 0 max(24px, calc((100vw - 980px) / 2)); border-bottom: 1px solid var(--rp-border, #ffffff1f); background: var(--rp-head, #1d1d1d); box-shadow: var(--rp-topbar-shadow, 0 2px 8px #0005); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
     .breadcrumbs { display: flex; min-width: 0; align-items: baseline; white-space: nowrap; }
-    .brand { flex: none; margin-right: .3em; color: #fff; font-size: 24px; font-weight: 800; text-decoration: none; }
-    .path-suffix { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #FA8072; font-size: 16px; font-weight: 600; text-decoration: none; }
-    .breadcrumbs a:hover { text-decoration: underline; }
+    .brand { flex: none; margin-right: .3em; color: var(--rp-head-text, #fff); font-size: 24px; font-weight: 800; text-decoration: none; }
+    .path-suffix { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--rp-path, #FA8072); font-size: 16px; font-weight: 600; text-decoration: none; }
+    #browser.is-audio .path-suffix { display: none; }
+    .breadcrumbs a { border-radius: 6px; transition: all 0.2s ease; }
+    .breadcrumbs a:hover { color: var(--rp-audio-accent, #D4A5B5); text-decoration: none; }
+    .breadcrumbs a:focus-visible { outline: 2px solid var(--rp-focus-ring, #D4A5B5); outline-offset: 3px; }
     .topbar:has(#searchForm[hidden]) { grid-template-columns: minmax(0, 1fr) auto; }
-    #searchForm input, select { height: 34px; border: 0; border-bottom: 1px solid #747474; border-radius: 0; color: #fff; background: transparent; font: inherit; }
-    #searchForm input { width: 100%; padding: 5px 2px; }
-    select { padding: 0 4px; }
+    #searchForm input, select { height: 34px; min-width: 0; padding: 0 10px; border: 1px solid var(--rp-input-border, #747474); border-radius: 9px; color: var(--rp-head-text, #fff); background: var(--rp-input, transparent); font: inherit; transition: all 0.2s ease; }
+    #searchForm input { width: 100%; }
+    #searchForm input::placeholder { color: var(--rp-muted, #B8ADC0); opacity: .9; }
+    #searchForm input:hover, select:hover { border-color: color-mix(in srgb, var(--rp-audio-accent, #D4A5B5) 48%, var(--rp-input-border, #747474)); }
+    #searchForm input:focus, select:focus { outline: none; border-color: var(--rp-audio-accent, #D4A5B5); background: var(--rp-input-focus-bg, #ffffff12); box-shadow: 0 0 0 3px var(--rp-input-focus, #ffffff12); }
+    select { padding: 0 8px; }
     select option { color: #111; }
     .content, .player-page { width: min(980px, calc(100% - 32px)); margin: 0 auto; padding: 30px 0 64px; }
     .list-head, #rows :global(.file-row) { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(170px, .7fr) minmax(92px, .32fr) 34px; gap: 18px; align-items: center; min-height: 50px; padding: 0 9px; }
-    .list-head { min-height: 42px; border-bottom: 1px solid #686868; color: #ddd; font-size: 13px; font-weight: 700; }
+    .list-head { min-height: 42px; border-bottom: 1px solid var(--rp-border, #686868); color: var(--rp-muted, #ddd); font-size: 13px; font-weight: 700; }
     #rows :global(.file-row) { font-size: 14px; }
-    #rows :global(.file-row:hover), #rows :global(.file-row:focus-within) { background: #363636; }
+    #rows :global(.file-row:hover), #rows :global(.file-row:focus-within) { background: var(--rp-hover, #363636); }
+    #rows :global(.file-row.is-played) { color: #111; background: #e2e2e2; box-shadow: inset 3px 0 0 #555; }
+    #rows :global(.file-row.is-played:hover), #rows :global(.file-row.is-played:focus-within) { background: #f0f0f0; color: #000; }
+    #rows :global(.file-row.is-played time), #rows :global(.file-row.is-played .file-size), #rows :global(.file-row.is-played .download-action) { color: #222; }
     #rows :global(.file-name) { display: flex; min-width: 0; align-items: center; gap: 5px; color: inherit; text-decoration: none; }
     #rows :global(.file-name > span:last-child) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #rows :global(.marker) { display: grid; flex: 0 0 22px; place-items: center; }
     #rows :global(.marker svg) { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-    #rows :global(time), #rows :global(.file-size) { color: #ededed; font-variant-numeric: tabular-nums; }
+    #rows :global(time), #rows :global(.file-size) { color: var(--rp-text, #ededed); font-variant-numeric: tabular-nums; }
     #rows :global(.file-size) { text-align: right; }
     .align-end { text-align: right; }
-    #rows :global(.download-action) { display: grid; width: 28px; height: 30px; place-items: center; justify-self: end; color: #fff; text-decoration: none; }
+    #rows :global(.download-action) { display: grid; width: 28px; height: 30px; place-items: center; justify-self: end; color: inherit; text-decoration: none; }
     #rows :global(.download-action svg) { width: 22px; height: 22px; fill: currentColor; }
-    #rows :global(.download-action:hover) { color: #9bc5ff; }
-    .empty { padding: 44px 9px; color: #bbb; text-align: center; }
+    #rows :global(.download-action) { border-radius: 8px; transition: all 0.2s ease; }
+    #rows :global(.download-action:hover) { color: var(--rp-audio-accent, #D4A5B5); background: var(--rp-hover, #ffffff12); }
+    .empty { padding: 44px 9px; color: var(--rp-muted, #bbb); text-align: center; }
     .player-page { padding-top: 16px; }
-    .player-stage { position: relative; display: grid; place-items: center; width: 100%; min-height: 120px; background: #000; }
+    .player-stage { position: relative; display: grid; place-items: center; width: 100%; min-height: 120px; background: transparent; }
+    .player-page[data-kind="audio"] .player-stage { min-height: 0; }
     .player-stage :global(.JASSUB) { z-index: 2; }
     video, movi-player { display: block; width: 100%; max-height: min(70vh, 720px); aspect-ratio: 16 / 9; background: #000; }
     .player-stage:has(movi-player:not([hidden])) { border-radius: 9px; overflow: clip; }
     movi-player { --movi-sub-bottom: 2%; --movi-sub-size-mult: .92; }
     movi-player::part(progress-handle) { background: #FFFAFA !important; box-shadow: 0 2px 8px #0004, 0 0 0 3px #fffafa4d !important; }
-    audio { width: min(760px, calc(100% - 32px)); margin: 56px 16px; }
-    iframe { width: 100%; min-height: 70vh; border: 0; background: #fff; }
+    .audio-card { position: relative; isolation: isolate; display: grid; grid-template-columns: clamp(156px, 20vw, 196px) minmax(0, 1fr); gap: clamp(24px, 5vw, 46px); align-items: center; width: min(860px, calc(100% - 32px)); margin: 32px auto; padding: clamp(22px, 4vw, 36px); overflow: hidden; border: 1px solid var(--rp-audio-border, rgba(212, 184, 214, 0.16)); border-radius: 20px; background: var(--rp-audio-card, rgba(42, 36, 52, 0.72)); box-shadow: var(--rp-audio-shadow, 0 16px 40px rgba(0, 0, 0, 0.36)); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+    .audio-card::before { content: ""; position: absolute; z-index: 0; inset: 0; pointer-events: none; background: radial-gradient(circle at 10% 16%, color-mix(in srgb, var(--rp-audio-accent, #D4A5B5) 15%, transparent), transparent 42%), linear-gradient(135deg, rgba(255, 255, 255, 0.035), transparent 46%); }
+    .audio-cover-shell { position: relative; z-index: 1; isolation: isolate; width: 100%; max-width: 196px; aspect-ratio: 1; justify-self: center; }
+    .audio-cover-shell::before { content: ""; position: absolute; z-index: -1; inset: -10%; border-radius: 50%; background: radial-gradient(circle, var(--rp-audio-accent, #D4A5B5) 0%, var(--rp-audio-accent-alt, #B8A9D9) 57%, transparent 73%); opacity: .22; transition: opacity .25s ease, transform .25s ease; }
+    .audio-cover, .audio-cover-fallback { display: block; width: 100%; aspect-ratio: 1; border: 3px solid var(--rp-audio-ring, #fff4); border-radius: 50%; box-shadow: var(--rp-audio-glow, 0 0 28px rgba(212, 165, 181, 0.25)), var(--rp-audio-cover-shadow, 0 12px 32px rgba(0, 0, 0, 0.28)); transition: all 0.2s ease; }
+    .audio-cover { object-fit: cover; background: var(--rp-surface, #2a2a2a); }
+    .audio-cover-fallback { place-items: center; color: var(--rp-audio-icon, #FFF8FB); background: var(--rp-audio-cover, linear-gradient(135deg, #D4A5B5 0%, #B8A9D9 100%)); }
+    .audio-cover-fallback:not([hidden]) { display: grid; }
+    .audio-cover-fallback svg { width: 38%; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
+    .audio-card.is-playing .audio-cover-shell::before { animation: rp-audio-pulse 2.8s ease-in-out infinite; opacity: .36; }
+    .audio-card.is-playing .audio-cover, .audio-card.is-playing .audio-cover-fallback { transform: scale(1.01); }
+    .audio-copy { position: relative; z-index: 1; display: grid; min-width: 0; gap: 11px; color: var(--rp-text); }
+    .audio-kind { width: fit-content; padding: 3px 10px; border: 1px solid var(--rp-audio-tag-border, rgba(212, 165, 181, 0.40)); border-radius: 999px; color: var(--rp-audio-tag-text, #E8C5D1); background: var(--rp-audio-tag-bg, rgba(212, 165, 181, 0.16)); font-size: 10px; font-weight: 800; letter-spacing: .13em; text-transform: uppercase; transition: all 0.2s ease; }
+    .audio-copy h2 { margin: 0; color: var(--rp-text); font-size: clamp(21px, 3.3vw, 32px); line-height: 1.18; overflow-wrap: anywhere; }
+    .audio-lyrics { display: grid; align-content: center; gap: 6px; min-height: 92px; margin: 1px 0 4px; padding: 10px 0 10px 17px; border-left: 3px solid var(--rp-audio-accent, #D4A5B5); color: var(--rp-audio-lyrics, var(--rp-text)); text-align: left; }
+    .audio-lyric { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+    .audio-lyric-primary { color: var(--rp-audio-lyrics, #F5EFF5); font-size: clamp(17px, 2.4vw, 22px); font-weight: 750; line-height: 1.42; }
+    .audio-lyric-secondary { color: var(--rp-audio-lyrics-secondary, #B8ADC0); font-size: clamp(14px, 1.9vw, 17px); font-weight: 650; line-height: 1.42; }
+    .audio-lyric-tertiary { color: var(--rp-audio-lyrics-tertiary, #9E93A8); font-size: clamp(12px, 1.6vw, 14px); font-weight: 600; line-height: 1.4; }
+    .audio-card audio { display: block; width: 100%; margin: 2px 0 0; padding: 2px 4px; border: 1px solid var(--rp-audio-control-border, rgba(212, 184, 214, 0.12)); border-radius: 10px; background: var(--rp-audio-control-bg, rgba(20, 17, 25, 0.42)); accent-color: var(--rp-audio-accent, #D4A5B5); transition: all 0.2s ease; }
+    .audio-card audio:hover { background: var(--rp-audio-control-hover, rgba(212, 165, 181, 0.12)); border-color: color-mix(in srgb, var(--rp-audio-accent, #D4A5B5) 38%, var(--rp-audio-control-border, transparent)); }
+    .audio-card audio::-webkit-media-controls-enclosure { border-radius: 10px; background: transparent; }
+    .audio-card audio::-webkit-media-controls-panel { border-radius: 10px; background: var(--rp-audio-control-bg, rgba(20, 17, 25, 0.42)); }
+    @keyframes rp-audio-pulse { 0%, 100% { transform: scale(.96); opacity: .2; } 50% { transform: scale(1.04); opacity: .36; } }
     #browser :global([hidden]) { display: none !important; }
-    .media-info { display: flex; justify-content: space-between; align-items: center; gap: 22px; padding: 22px 0; border-bottom: 1px solid #666; }
+    .media-info { display: flex; justify-content: space-between; align-items: center; gap: 22px; padding: 22px 0; border-bottom: 1px solid var(--rp-border, #666); }
+    .player-page[data-kind="audio"] .media-info { justify-content: flex-end; gap: 10px; padding: 2px 0 10px; border-bottom: 0; }
+    .player-page[data-kind="audio"] .media-info > :first-child { display: none; }
     .media-info h1 { max-width: 720px; margin: 0 0 7px; overflow-wrap: anywhere; font-size: 18px; }
-    .media-info p { margin: 0; color: #bbb; font-size: 13px; }
-    .media-actions { display: flex; gap: 8px; }
-    .button { display: inline-flex; min-height: 38px; align-items: center; padding: 8px 13px; background: #3979d9; text-decoration: none; white-space: nowrap; }
-    .button.secondary { background: #2a2a2a; border: 1px solid #777; }
+    .media-info p { margin: 0; color: var(--rp-muted, #bbb); font-size: 13px; }
+    .media-actions { display: flex; align-items: center; gap: 8px; }
+    .button { display: inline-flex; min-height: 40px; align-items: center; justify-content: center; padding: 9px 14px; border: 1px solid transparent; border-radius: 10px; color: var(--rp-button-text, #1E1822); background: var(--rp-button-bg, #C793A5); box-shadow: var(--rp-button-shadow, none); text-decoration: none; white-space: nowrap; font-weight: 700; transition: all 0.2s ease; }
+    .button:hover { background: var(--rp-button-hover, #D6A6B7); box-shadow: var(--rp-button-hover-shadow, none); transform: translateY(-1px); }
+    .button:active { transform: translateY(0); }
+    .button:focus-visible { outline: 2px solid var(--rp-focus-ring, #D4A5B5); outline-offset: 2px; }
+    .button.secondary { border-color: var(--rp-secondary-border, rgba(212, 184, 214, 0.20)); color: var(--rp-secondary-text, #EDE5F0); background: var(--rp-secondary-bg, rgba(255, 255, 255, 0.08)); box-shadow: none; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+    .button.secondary:hover { border-color: color-mix(in srgb, var(--rp-secondary-border, #ffffff33) 70%, var(--rp-audio-accent, #D4A5B5)); background: var(--rp-secondary-hover, rgba(255, 255, 255, 0.13)); }
     .state { display: grid; min-height: 70vh; place-content: center; gap: 18px; text-align: center; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
     @media (max-width: 800px) {
@@ -339,6 +660,21 @@ const crumbs = segments.map((part, index) => ({
       #rows :global(.file-size) { font-size: 12px; }
       .media-info { align-items: stretch; flex-direction: column; }
       .media-actions { flex-wrap: wrap; }
+      .audio-card { grid-template-columns: 124px minmax(0, 1fr); gap: 20px; margin-block: 24px; padding: 20px; text-align: left; }
+      .audio-cover-shell { max-width: 124px; }
+      .audio-copy { justify-items: stretch; width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .audio-card.is-playing .audio-cover-shell::before { animation: none; }
+    }
+    @media (max-width: 500px) {
+      .audio-card { grid-template-columns: 88px minmax(0, 1fr); gap: 14px; padding: 16px; border-radius: 20px; }
+      .audio-cover-shell { max-width: 88px; }
+      .audio-cover, .audio-cover-fallback { border-width: 4px; }
+      .audio-copy { gap: 8px; }
+      .audio-copy h2 { font-size: 19px; }
+      .audio-lyrics { min-height: 86px; gap: 4px; padding-left: 10px; }
+      .audio-kind { padding-inline: 7px; font-size: 9px; }
     }
   </style>
 </SiteShell>

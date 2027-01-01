@@ -1,10 +1,10 @@
 import type { APIContext } from "astro";
 import { getEnv } from "./cloudflare";
-import { getItem, publicDownloadPath, type VideoPathVersion } from "./pseudo";
+import { getItem, publicDownloadPath, type VideoPathVersion } from "./catalog";
+import { fetchPublicResponse, publicHttpUrl } from "./upstream";
 import { isMovi, mediaExtension, normalizeRootPath, type PseudoKind } from "./mount-path";
 
 const forwardedHeaders = ["range", "if-range", "if-none-match", "if-modified-since"];
-const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 const downloadPrefix = "/api/public/download";
 const playbackPrefixes = [
   "/api/v2/video",
@@ -86,22 +86,14 @@ export async function serveMedia(
   const item = await getItem(env, path);
   if (!item) return new Response("Not found.", { status: 404 });
   if (options.kind && item.kind !== options.kind) return new Response("Not found.", { status: 404 });
-  if (!options.kind && item.kind === "html") return new Response("Not found.", { status: 404 });
   if (options.videoVersion && item.kind !== "video") return new Response("Not found.", { status: 404 });
 
-  const useMovi = isMovi(item.name, item.url);
+  const useMovi = item.forceMovi || isMovi(item.name, item.url);
   if (options.videoVersion === "v2" && useMovi) {
     return new Response("This video is not available through the v2 video endpoint.", { status: 404 });
   }
   if (options.videoVersion === "v5" && !useMovi) {
     return new Response("This video is not available through the v5 video endpoint.", { status: 404 });
-  }
-
-  let source: URL;
-  try {
-    source = new URL(item.url);
-  } catch {
-    return new Response("Invalid media source.", { status: 502 });
   }
 
   const requestHeaders = new Headers();
@@ -111,34 +103,29 @@ export async function serveMedia(
   }
   requestHeaders.set("x-rp-media-depth", String(proxyDepth + 1));
 
-  let upstream: Response | undefined;
-  let currentSource = source;
-  for (let redirects = 0; redirects <= maxRedirects; redirects += 1) {
-    const selfDownloadPath = publicDownloadPath(item.path);
-    const isInternalProxy = currentSource.origin === context.url.origin &&
-      (currentSource.pathname === context.url.pathname ||
-        currentSource.pathname === selfDownloadPath ||
-        playbackPrefixes.some((prefix) => currentSource.pathname === prefix || currentSource.pathname.startsWith(`${prefix}/`)));
-    if ((currentSource.protocol !== "http:" && currentSource.protocol !== "https:") || isInternalProxy) {
-      return new Response("Invalid media source.", { status: 502 });
-    }
+  const selfDownloadPath = publicDownloadPath(item.path);
+  const validateProxyTarget = (target: URL) => {
+    const isInternalProxy = target.origin === context.url.origin &&
+      (target.pathname === context.url.pathname ||
+        target.pathname === selfDownloadPath ||
+        playbackPrefixes.some((prefix) => target.pathname === prefix || target.pathname.startsWith(`${prefix}/`)));
+    if (isInternalProxy) throw new Error("Media proxy loop detected.");
+  };
 
-    try {
-      upstream = await fetch(currentSource, { method, headers: requestHeaders, redirect: "manual" });
-    } catch {
-      return new Response("Media source is unavailable.", { status: 502 });
-    }
-
-    const location = upstream.headers.get("location");
-    if (!redirectStatuses.has(upstream.status) || !location) break;
-    if (redirects === maxRedirects) return new Response("Media source redirected too many times.", { status: 502 });
-    try {
-      currentSource = new URL(location, currentSource);
-    } catch {
-      return new Response("Invalid media redirect.", { status: 502 });
-    }
+  let upstream: Response;
+  try {
+    const source = publicHttpUrl(item.url);
+    validateProxyTarget(source);
+    upstream = await fetchPublicResponse(source, {
+      method,
+      headers: requestHeaders
+    }, {
+      redirects: maxRedirects,
+      validate: validateProxyTarget
+    });
+  } catch {
+    return new Response("Media source is unavailable.", { status: 502 });
   }
-  if (!upstream) return new Response("Media source is unavailable.", { status: 502 });
 
   const headers = new Headers(upstream.headers);
   headers.delete("set-cookie");

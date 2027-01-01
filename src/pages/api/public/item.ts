@@ -1,6 +1,6 @@
 import type { APIRoute } from "astro";
 import { getEnv, json, jsonError } from "@lib/cloudflare";
-import { getItem, publicItem } from "@lib/pseudo";
+import { getItem, publicItem } from "@lib/catalog";
 
 export const POST: APIRoute = async (context) => {
   const env = await getEnv(context);
