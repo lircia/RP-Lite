@@ -1,23 +1,23 @@
-# RP-Lite
+# RP-Lite-Compat
 
 [English](README.md) · [简体中文](README.zh-CN.md) · 日本語
 
-RP-Lite は、HTTP(S) の動画・音声を分かりやすいフォルダー形式の URL で公開する、軽量なセルフホスト型メディアブラウザーです。Astro アプリケーションとして Cloudflare Workers 上で動作し、カタログのメタデータだけを Cloudflare D1 に保存します。メディア本体は元の配信元に残ります。
+RP-Lite-Compat は、HTTP(S) の動画・音声を分かりやすいフォルダー形式の URL で公開する軽量なセルフホスト型メディアブラウザーの Full データベース互換版です。既定の Lite カタログは Cloudflare D1 の `D1` バインディングに保存し、`VER=full` の場合は既存の Full カタログを読み取り専用の `DB` バインディングから取得します。メディア本体は元の配信元に残ります。
 
 > [!IMPORTANT]
 > RP-Lite は、マウントされたメディアをホスト、選択、審査、またはライセンス供与しません。所有している、または配布を許可されているコンテンツにのみ使用してください。各デプロイの運営者が、そのデプロイ、カタログ、および利用について責任を負います。組み込みの免責事項はホームページにのみ表示されます。
 
 ## プロジェクト設計
 
-RP-Lite は独自のデータモデルを持つ独立版です。
+RP-Lite-Compat は Lite と Full のデータアクセスを明確に分離しています。
 
-- **D1 のみ。** カタログは `rp_lite_catalog` テーブルに保存されます。Workers KV のバインディング、読み書き、フォールバック、移行処理はありません。
-- **旧 Full データベースには対応しません。** RP-Lite は旧 Full カタログのテーブルを読み取り、作成、変更、移行、または書き込みません。旧 Full 形式が必要な場合は、別ブランチの **RP-Lite-Compat** を使用してください。Compat は読み取り専用で、Full データベースへ書き込むことはできません。
+- **Lite カタログは `D1`。** 書き込み可能な Lite カタログは既定の `D1` バインディングを通じて `rp_lite_catalog` に保存されます。Workers KV のバインディング、読み書き、フォールバック、移行処理はありません。
+- **Full 互換は読み取り専用の `DB`。** `VER=full` では、独立した `DB` バインディングを通じて既存の `rp_pseudo_links` を読み取ります。この版は Full カタログのテーブルを作成、変更、移行、書き込みせず、`D1` 経由で Full カタログへアクセスすることもありません。
 - **動画と音声のみ。** HTML、画像、テキストなどのマウント形式は対象外で、カタログにも表示されません。
 - **メディアは配信元から直接提供。** マウントが保存するのは URL とルーティング情報です。メディアを D1 や R2 へ複製しません。
 - **サイズは訪問者が取得。** Worker は元のメディアアドレスを `sizeUrl` として返し、訪問者のブラウザーが `HEAD`、必要なら 1 バイトの `Range` リクエストでサイズを取得します。RP-Lite はサイズを保存せず、マウント作成時にもメディアメタデータを取得しません。
 
-最初のカタログアクセス時に次の D1 テーブルが自動作成されます。
+最初の Lite カタログアクセス時に、次のテーブルが `D1` に自動作成されます。
 
 ```sql
 CREATE TABLE IF NOT EXISTS rp_lite_catalog (
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS rp_lite_catalog (
 | --- | --- |
 | アプリケーション | Astro 7、サーバー出力 |
 | 実行環境 | Cloudflare Workers / ローカル Wrangler |
-| メタデータ | Cloudflare D1、テーブル `rp_lite_catalog` |
+| メタデータ | Cloudflare D1：`D1` は書き込み可能な Lite、`DB` は読み取り専用の Full 互換カタログ |
 | プレーヤー | 標準 HTML5 動画/音声、Movi、JASSUB |
 | 検証 | TypeScript、Astro Check、Miniflare スモークテスト |
 
@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS rp_lite_catalog (
 ### デプロイ環境
 
 - Cloudflare アカウントと Wrangler のログイン。
-- `D1` というバインディング名で Worker に接続した D1 データベース。通常は `rp-lite` を使用します。
+- Lite カタログ用として、通常 `rp-lite` という名前の D1 データベースを `D1` バインディングで Worker に接続します。
+- `VER=full` の場合は、既存の Full 互換 D1 データベースを `DB` としてバインドします。テンプレートでは `re-play` を使用していますが、実際の `database_name` と `database_id` を確認してください。
 - 本番管理画面用の Cloudflare Secret `P`。
 
 ### ローカル環境
@@ -124,16 +125,17 @@ workerd を起動できない場合は、Termux パッケージを更新し、CP
 - `Local.cmd`: 開発プレビュー、既定 `127.0.0.1:12067`。
 - `Run-Local.cmd`: 依存関係を自動確認するランチャー、`127.0.0.1:12423`。
 - `npm run local`: ビルド、`P=master-users` の注入、Wrangler 起動を行います。
-- ローカル D1 状態: `.wrangler/state`。
+- ローカル D1 状態: `.wrangler/state`。既定の Lite カタログは `D1`、Full 互換カタログは独立した `DB` バインディングを使用します。
 - ローカルストレージが空の場合、最初のカタログ利用時に `rp_lite_catalog` が作成されます。
 
 ## Cloudflare へのデプロイ
 
 1. Wrangler で Cloudflare にログインします。
-2. `rp-lite` という名前の D1 データベースを作成または選択します。
+2. 既定の Lite カタログ用に、`rp-lite` という名前の D1 データベースを作成または選択します。
 3. `wrangler.toml` で `D1` としてバインドされていることを確認します。
-4. `[vars]`、特に `Proxy`、`T`、`LT`、`I`、`Moon` を確認します。
-5. 次を実行します。
+4. `VER=full` の場合は既存の Full 互換データベースを `DB` としてバインドし、`database_name` と `database_id` を確認します。
+5. `[vars]`、特に `VER`、`Proxy`、`T`、`LT`、`I`、`Moon` を確認します。
+6. 次を実行します。
 
 ```sh
 npm ci --include=dev
@@ -142,7 +144,7 @@ npm run cf:deploy
 
 `npm run cf:deploy` はビルド後、英字と数字を含む 8 文字の本番パスワードを生成または再利用し、Cloudflare Secret `P` に書き込んで Worker をデプロイします。ローカル控えは `.wrangler/production-password` に保存されます。安全に保管し、漏えい時や紛失時には Secret をローテーションしてください。本番環境で `P` がない場合、管理画面にはログインできません。
 
-Worker 名は `rp-lite`、既定の D1 データベース名は `rp-lite` です。Cloudflare アカウントとプランのリクエストサイズ、CPU/メモリ、サブリクエスト、応答時間、ストリーミング制限は引き続き適用されます。
+Worker 名は `rp-lite` です。既定の Lite データベースは通常 `rp-lite` を `D1` としてバインドし、`VER=full` ではさらに Full データベースを `DB` としてバインドする必要があります。Cloudflare アカウントとプランのリクエストサイズ、CPU/メモリ、サブリクエスト、応答時間、ストリーミング制限は引き続き適用されます。
 
 ## 設定変数
 
@@ -156,7 +158,9 @@ Worker 名は `rp-lite`、既定の D1 データベース名は `rp-lite` です
 | `I` | `/favicon.png` | ファビコンのパスまたは URL。 |
 | `Moon` | `sky` | `sky` はダークテーマ、`gone` はライトテーマです。両方のパス文字色は `#FA8072` です。 |
 | `P` | 本番では未設定 | 管理パスワード。ローカル起動時のみ `master-users` を注入し、本番では生成した Secret を使用します。 |
-| `D1` | 必須バインディング | 唯一対応するメタデータ保存先です。KV フォールバックはありません。 |
+| `VER` | `lite` | `lite` は `D1` の書き込み可能なカタログ、`full` は `DB` の既存 Full カタログを使用します。 |
+| `D1` | 必須バインディング | 既定の書き込み可能な Lite カタログ保存先です。KV フォールバックはありません。 |
+| `DB` | `VER=full` で必須 | 読み取り専用の Full 互換カタログです。この版が初期化または書き込みを行うことはありません。 |
 
 例:
 
@@ -236,7 +240,7 @@ Moon = "sky"
 | `npm run local` | ビルド、`master-users` の注入、`RP_HTTP_PORT`（既定 `12067`）でローカル Worker 起動。 |
 | `npm run dev` | ビルドして開発用 Worker フローを実行。 |
 | `npm run build` | Astro/TypeScript チェックと Cloudflare ビルド。 |
-| `npm test` | 認証、独立 D1、プロキシ、字幕、サイズ、i18n のスモークテスト。 |
+| `npm test` | 認証、`D1`/`DB` 分離、プロキシ、字幕、サイズ、i18n のスモークテスト。 |
 | `npm run preview` | `P=master-users` でビルド済み Worker を起動。 |
 | `npm run cf:deploy` | ビルド、本番パスワードの生成/再利用、Secret `P` の書き込み、デプロイ。 |
 
@@ -248,7 +252,7 @@ Moon = "sky"
 src/
   components/Browser.astro       ブラウザー、プレーヤー、サイズ取得、再生位置 UI
   layouts/SiteShell.astro        共通シェル、ブランド、テーマ、ホーム免責事項
-  lib/catalog.ts                 独立 D1 カタログと公開データ変換
+  lib/catalog.ts                 Lite `D1` と Full 互換 `DB` のカタログ変換
   lib/cloudflare.ts              Worker 変数とバインディング
   lib/upstream.ts                公開 URL 検証と安全な取得
   lib/locales.ts                 言語判定と UI 文言
@@ -260,14 +264,14 @@ scripts/local.mjs                ローカル起動スクリプト
 scripts/deploy.mjs               本番パスワードとデプロイ補助
 scripts/smoke-test.mjs           統合スモークテスト
 public/                          ファビコンと字幕フォント資産
-wrangler.toml                    Worker、変数、D1 設定
+wrangler.toml                    Worker、変数、D1 二重バインディング（`D1`、`DB`）
 ```
 
 ## テスト
 
-スモークテストは独自のテストカタログを作成し、独立テーブルが使われること、および旧 Full テーブルの構造、インデックス、レコードが変更されないことを確認します。さらに認証、2 時間 Cookie、プロキシモード、v2/v5 ルーティング、字幕、3 トラック字幕/LRC ルーティング、訪問者向けサイズ URL、言語選択、ホーム限定の免責事項を検証します。
+スモークテストはバインディング境界を検証します。Full のテストデータは `DB` にのみ作成され、Full リクエストが既定の `D1` に触れることはなく、旧 Full テーブルとレコードは読み取り専用のままです。さらに認証、2 時間 Cookie、プロキシモード、v2/v5 ルーティング、字幕、3 トラック字幕/LRC ルーティング、訪問者向けサイズ URL、言語選択、ホーム限定の免責事項を検証します。
 
-版の境界は明確です。**RP-Lite** は書き込み可能な独立版、**RP-Lite-Compat** は既存 Full データベース用の独立した読み取り専用版です。
+版の境界は明確です。既定の Lite カタログは `D1` で書き込み可能、既存の Full データベースは `DB` で読み取り専用であり、RP-Lite-Compat が Full データベースへ書き込むことはありません。
 
 ## ライセンス
 

@@ -7,6 +7,7 @@ export interface AppEnv {
   VER: "lite" | "full";
   P?: string;
   D1?: D1Database;
+  DB?: D1Database;
   Proxy: boolean;
   T: string;
   LT: string;
@@ -18,6 +19,7 @@ type RawBindings = {
   VER?: unknown;
   P?: unknown;
   D1?: unknown;
+  DB?: unknown;
   Proxy?: unknown;
   T?: unknown;
   LT?: unknown;
@@ -59,6 +61,7 @@ export async function getEnv(_context: APIContext): Promise<AppEnv> {
     VER: mode,
     P: typeof password === "string" ? password : undefined,
     D1: bindings.D1 as D1Database | undefined,
+    DB: bindings.DB as D1Database | undefined,
     Proxy: configuredProxy(bindings.Proxy ?? import.meta.env.Proxy),
     T: configuredString(bindings.T ?? import.meta.env.T, "Lite"),
     LT: configuredString(bindings.LT ?? import.meta.env.LT, "Lite"),

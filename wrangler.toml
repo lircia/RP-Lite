@@ -10,6 +10,12 @@ LT = "Lite"
 I = "/favicon.png"
 Moon = "sky"
 
+# Default Lite-compatible catalog database.
 [[d1_databases]]
 binding = "D1"
 database_name = "rp-lite"
+
+# Read-only Full-compatible catalog database.
+[[d1_databases]]
+binding = "DB"
+database_name = "re-play"

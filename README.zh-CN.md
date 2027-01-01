@@ -1,23 +1,23 @@
-# RP-Lite
+# RP-Lite-Compat
 
 [English](README.md) · 简体中文 · [日本語](README.ja.md)
 
-RP-Lite 是一个轻量、自托管的多媒体浏览器，用清晰的分级路径展示 HTTP(S) 视频与音频。应用基于 Astro，运行于 Cloudflare Workers；D1 只保存目录元数据，媒体数据始终留在原始来源。
+RP-Lite-Compat 是轻量、自托管多媒体浏览器的 Full 数据库兼容版本，用清晰的分级路径展示 HTTP(S) 视频与音频。默认 Lite 目录通过 Cloudflare D1 绑定 `D1` 保存；当 `VER=full` 时，兼容目录通过独立的只读绑定 `DB` 读取。媒体数据始终留在原始来源。
 
 > [!IMPORTANT]
 > RP-Lite 不托管、筛选、审核或授权挂载内容。请仅用于你拥有权利或已获授权分发的内容。每个实例的部署者需对该实例、目录及其使用方式负责。内置免责声明只在首页显示。
 
 ## 项目设计
 
-RP-Lite 已改为完全独立的版本，并使用自己的数据模型：
+RP-Lite-Compat 明确分离 Lite 与 Full 两套数据访问路径：
 
-- **只使用 D1。** 目录保存在 `rp_lite_catalog` 表中。项目不支持 Workers KV，也没有 KV 绑定、读取、写入、回退或迁移逻辑。
-- **不再兼容 Full 数据库。** RP-Lite 不读取、创建、修改、迁移或写入 Full 版目录表。如需继续使用 Full 版数据库格式，请使用独立分支 **RP-Lite-Compat**；该分支只读，不能写入 Full 数据库。
+- **Lite 目录使用 `D1`。** 可写的 Lite 目录通过默认绑定 `D1` 保存在 `rp_lite_catalog` 表中。项目不支持 Workers KV，也没有 KV 绑定、读取、写入、回退或迁移逻辑。
+- **Full 兼容只读 `DB`。** 当 `VER=full` 时，通过独立绑定 `DB` 读取现有 Full 数据库中的 `rp_pseudo_links`。本版本不会创建、修改、迁移或写入 Full 目录表，也不会通过 `D1` 访问 Full 目录。
 - **只支持视频和音频。** HTML、图片、文本及其他挂载类型不受支持，也不会由目录层展示。
 - **媒体仍由来源提供。** 挂载只保存 URL 和路由信息，不会把媒体复制进 D1 或 R2。
 - **访客自行获取大小。** Worker 通过 `sizeUrl` 告诉浏览器原始媒体地址；浏览器使用 `HEAD` 获取大小，必要时回退到单字节 `Range` 请求。RP-Lite 不保存文件大小，也不会在创建挂载时请求媒体元数据。
 
-首次访问目录时，应用会自动初始化以下 D1 表：
+首次访问默认 Lite 目录时，应用会在 `D1` 中自动初始化以下表：
 
 ```sql
 CREATE TABLE IF NOT EXISTS rp_lite_catalog (
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS rp_lite_catalog (
 | --- | --- |
 | 应用 | Astro 7，服务端输出 |
 | 运行环境 | Cloudflare Workers / 本地 Wrangler |
-| 元数据 | Cloudflare D1，表 `rp_lite_catalog` |
+| 元数据 | Cloudflare D1：`D1` 保存可写 Lite 目录，`DB` 只读兼容 Full 目录 |
 | 播放器 | 原生 HTML5 视频/音频、Movi、JASSUB |
 | 验证 | TypeScript、Astro Check、Miniflare 冒烟测试 |
 
@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS rp_lite_catalog (
 ### 部署环境
 
 - Cloudflare 账号，并已完成 Wrangler 登录。
-- 一个 D1 数据库，通常命名为 `rp-lite`，并以 `D1` 为绑定名连接到 Worker。
+- 默认 D1 数据库，通常命名为 `rp-lite`，并以 `D1` 为绑定名连接到 Worker，用于 Lite 目录。
+- 使用 `VER=full` 时，还需将一个现有 Full 兼容 D1 数据库绑定为 `DB`。模板使用 `re-play`，请确认数据库名称与 `database_id` 和你的实际数据库一致。
 - 生产环境必须设置 Cloudflare Secret `P`，用于管理员登录。
 
 ### 本地环境
@@ -124,16 +125,17 @@ RP_HTTP_PORT=12423 npm run local
 - `Local.cmd`：开发预览，默认 `127.0.0.1:12067`。
 - `Run-Local.cmd`：自动检测依赖，固定使用 `127.0.0.1:12423`。
 - `npm run local`：构建应用、注入 `P=master-users` 并启动 Wrangler。
-- 本地 D1 状态目录：`.wrangler/state`。
+- 本地 D1 状态目录：`.wrangler/state`。默认 Lite 目录使用 `D1`，Full 兼容目录使用独立的 `DB` 绑定。
 - 如果本地库为空，RP-Lite 会在首次使用目录时自动创建 `rp_lite_catalog`。
 
 ## 部署到 Cloudflare
 
 1. 使用 Wrangler 登录 Cloudflare。
-2. 创建或选择名为 `rp-lite` 的 D1 数据库。
+2. 创建或选择名为 `rp-lite` 的 D1 数据库，作为默认 Lite 目录。
 3. 确认 `wrangler.toml` 中以 `D1` 为绑定名连接该数据库。
-4. 检查 `[vars]`，尤其是 `Proxy`、`T`、`LT`、`I` 和 `Moon`。
-5. 执行：
+4. 使用 `VER=full` 时，将现有 Full 兼容数据库绑定为 `DB`，并确认其 `database_name` 与 `database_id`。
+5. 检查 `[vars]`，尤其是 `VER`、`Proxy`、`T`、`LT`、`I` 和 `Moon`。
+6. 执行：
 
 ```sh
 npm ci --include=dev
@@ -142,7 +144,7 @@ npm run cf:deploy
 
 `npm run cf:deploy` 会构建项目，生成或复用包含字母和数字的 8 位生产密码，写入 Cloudflare Secret `P`，然后部署 Worker。本地副本保存在 `.wrangler/production-password`；请妥善保密和备份，若泄露或遗失应轮换 Secret。生产环境没有 `P` 时无法登录管理页。
 
-Worker 名称为 `rp-lite`，默认 D1 数据库名称为 `rp-lite`。Cloudflare 账户及套餐对请求体、Worker CPU/内存、子请求、响应时间和流式传输的限制仍然适用。
+Worker 名称为 `rp-lite`。默认 Lite 数据库通常为 `rp-lite`，绑定名为 `D1`；`VER=full` 时还必须配置指向 Full 数据库的 `DB` 绑定。Cloudflare 账户及套餐对请求体、Worker CPU/内存、子请求、响应时间和流式传输的限制仍然适用。
 
 ## 配置变量
 
@@ -156,7 +158,9 @@ Worker 名称为 `rp-lite`，默认 D1 数据库名称为 `rp-lite`。Cloudflare
 | `I` | `/favicon.png` | 网页图标路径或 URL。 |
 | `Moon` | `sky` | `sky` 使用暗色主题，`gone` 使用亮色主题；两者路径文字均使用 `#FA8072`。 |
 | `P` | 生产环境未设置 | 管理密码。本地启动器注入 `master-users`；生产使用自动生成的 Secret。 |
-| `D1` | 必需绑定 | 唯一支持的元数据存储，不存在 KV 回退。 |
+| `VER` | `lite` | `lite` 使用 `D1` 中的可写目录；`full` 从 `DB` 读取现有 Full 目录。 |
+| `D1` | 必需绑定 | 默认的可写 Lite 目录存储，不存在 KV 回退。 |
+| `DB` | `VER=full` 时必需 | 只读 Full 兼容目录；本版本不会初始化或写入该数据库。 |
 
 示例：
 
@@ -236,7 +240,7 @@ Moon = "sky"
 | `npm run local` | 构建、注入 `master-users`，在 `RP_HTTP_PORT`（默认 `12067`）启动本地 Worker。 |
 | `npm run dev` | 构建并运行开发 Worker 流程。 |
 | `npm run build` | 执行 Astro/TypeScript 检查并构建 Cloudflare 产物。 |
-| `npm test` | 运行认证、独立 D1、代理、字幕、大小和国际化冒烟测试。 |
+| `npm test` | 运行认证、`D1`/`DB` 隔离、代理、字幕、大小和国际化冒烟测试。 |
 | `npm run preview` | 使用 `P=master-users` 启动已构建的 Worker。 |
 | `npm run cf:deploy` | 构建、生成/复用生产密码、写入 Secret `P` 并部署。 |
 
@@ -248,7 +252,7 @@ Moon = "sky"
 src/
   components/Browser.astro       浏览器、播放器、大小探测与进度界面
   layouts/SiteShell.astro        公共外壳、品牌、主题与首页免责声明
-  lib/catalog.ts                 独立 D1 目录与公开数据投影
+  lib/catalog.ts                 Lite `D1` 与 Full 兼容 `DB` 目录投影
   lib/cloudflare.ts              Worker 变量与绑定
   lib/upstream.ts                公开 URL 校验与安全请求
   lib/locales.ts                 语言检测与界面文案
@@ -260,14 +264,14 @@ scripts/local.mjs                本地启动脚本
 scripts/deploy.mjs               生产密码与部署辅助脚本
 scripts/smoke-test.mjs           集成冒烟测试
 public/                          图标与字幕字体资源
-wrangler.toml                    Worker、变量与 D1 配置
+wrangler.toml                    Worker、变量与 D1 双绑定（`D1`、`DB`）
 ```
 
 ## 测试
 
-冒烟测试会创建自己的测试目录，验证应用使用独立表，并确认旧 Full 表结构、索引和记录均未被改动。测试还覆盖认证、2 小时 Cookie、代理模式、v2/v5 路由、字幕、三轨字幕/LRC 路由、访客大小地址、语言选择及免责声明仅在首页显示。
+冒烟测试会验证绑定边界：Full 测试夹具只写入 `DB`，所有 Full 请求都不会触碰默认 `D1`，并确认旧 Full 表结构与记录保持只读。测试还覆盖认证、2 小时 Cookie、代理模式、v2/v5 路由、字幕、三轨字幕/LRC 路由、访客大小地址、语言选择及免责声明仅在首页显示。
 
-版本边界很明确：**RP-Lite** 是可写的独立版本；**RP-Lite-Compat** 是用于现有 Full 数据库的独立只读版本。
+版本边界很明确：默认 Lite 目录通过 `D1` 可写；现有 Full 数据库通过 `DB` 只读，RP-Lite-Compat 不能写入 Full 数据库。
 
 ## 许可证
 

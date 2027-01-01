@@ -50,6 +50,11 @@ function requireDatabase(env: AppEnv) {
   return env.D1;
 }
 
+function requireFullDatabase(env: AppEnv) {
+  if (!env.DB) throw new Error("DB binding is required when VER is full.");
+  return env.DB;
+}
+
 async function initializeCatalog(db: D1Database) {
   await db.prepare(
     "CREATE TABLE IF NOT EXISTS rp_lite_catalog (" +
@@ -141,7 +146,7 @@ function mapFullRow(row: FullCatalogRow): CatalogItem {
 }
 
 async function readFullCatalog(env: AppEnv, folder?: string) {
-  const db = requireDatabase(env);
+  const db = requireFullDatabase(env);
   try {
     const selected = await fullSelectedColumns(db);
     const statement = folder
@@ -162,7 +167,7 @@ async function readFullCatalog(env: AppEnv, folder?: string) {
 }
 
 async function readFullItem(env: AppEnv, path: string) {
-  const db = requireDatabase(env);
+  const db = requireFullDatabase(env);
   try {
     const selected = await fullSelectedColumns(db);
     const row = await db.prepare(

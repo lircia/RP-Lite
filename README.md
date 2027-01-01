@@ -1,23 +1,23 @@
-# RP-Lite
+# RP-Lite-Compat
 
 English · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-RP-Lite is a lightweight, self-hosted media browser for HTTP(S) video and audio. It presents upstream media through clean folder-style URLs on an Astro application running on Cloudflare Workers. Only catalog metadata is stored in Cloudflare D1; media bytes stay on their original sources.
+RP-Lite-Compat is a compatibility edition of the lightweight, self-hosted media browser for HTTP(S) video and audio. The default Lite catalog is stored through the Cloudflare D1 binding `D1`; when `VER=full`, the compatibility catalog is read from the separate read-only D1 binding `DB`. Media bytes stay on their original sources.
 
 > [!IMPORTANT]
 > RP-Lite does not host, select, review, or license mounted media. Use it only for content you own or are authorized to distribute. Each deployment operator is responsible for that deployment, its catalog, and its use. The built-in disclaimer is shown on the home page only.
 
 ## Project design
 
-RP-Lite is now a standalone edition with its own data model:
+RP-Lite-Compat keeps Lite and Full data access explicitly separated:
 
-- **D1 only.** The catalog is stored in `rp_lite_catalog`. There is no Workers KV binding, read path, write path, fallback, or migration logic.
-- **No legacy Full database access.** RP-Lite does not read, create, alter, migrate, or write legacy Full catalog tables. If you need the old Full data format, use the separate **RP-Lite-Compat** branch. That branch is read-only and cannot write to the Full database.
+- **Lite catalog uses `D1`.** The writable Lite catalog is stored in `rp_lite_catalog` through the default `D1` binding. There is no Workers KV binding, read path, write path, fallback, or migration logic.
+- **Full compatibility uses read-only `DB`.** With `VER=full`, existing Full rows are read from `rp_pseudo_links` through the separate `DB` binding. This edition never creates, alters, migrates, or writes Full catalog tables and never accesses the Full catalog through `D1`.
 - **Video and audio only.** HTML, image, text, and other mount types are not supported and are not shown by the catalog layer.
 - **Source-side media.** Mounts store URLs and routing metadata. RP-Lite never copies media into D1 or R2.
 - **Visitor-side sizes.** The Worker returns the original source as `sizeUrl`; the visitor's browser requests the size with `HEAD` and falls back to a one-byte `Range` request when necessary. RP-Lite does not store file sizes and does not fetch media metadata while creating a mount.
 
-The D1 schema is initialized automatically on first catalog access:
+The default Lite schema is initialized automatically in `D1` on first Lite catalog access:
 
 ```sql
 CREATE TABLE IF NOT EXISTS rp_lite_catalog (
@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS rp_lite_catalog (
 | --- | --- |
 | Application | Astro 7, server output |
 | Runtime | Cloudflare Workers / local Wrangler |
-| Metadata | Cloudflare D1, table `rp_lite_catalog` |
+| Metadata | Cloudflare D1: writable Lite catalog in `D1`; optional read-only Full catalog in `DB` |
 | Players | Native HTML5 video/audio, Movi, JASSUB |
 | Validation | TypeScript, Astro Check, Miniflare smoke tests |
 
@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS rp_lite_catalog (
 ### Deployment
 
 - A Cloudflare account and Wrangler authentication.
-- A D1 database, normally named `rp-lite`, bound to the Worker as `D1`.
+- A default D1 database, normally named `rp-lite`, bound to the Worker as `D1` for the Lite catalog.
+- For `VER=full`, an existing Full-compatible D1 database bound as `DB`. The template uses `re-play`; confirm that the name and `database_id` match your own database.
 - `P` configured as a Cloudflare Secret for production admin access.
 
 ### Local development
@@ -124,16 +125,17 @@ If workerd cannot start, confirm that the Termux packages are current and test o
 - `Local.cmd`: development preview, default `127.0.0.1:12067`.
 - `Run-Local.cmd`: dependency-aware launcher, `127.0.0.1:12423`.
 - `npm run local`: builds the app, provisions `P=master-users`, and starts Wrangler.
-- Local D1 state: `.wrangler/state`.
+- Local D1 state: `.wrangler/state`. The default Lite catalog uses `D1`; Full compatibility uses the separate `DB` binding.
 - If local storage starts empty, RP-Lite creates `rp_lite_catalog` when the catalog is first used.
 
 ## Deploy to Cloudflare
 
 1. Authenticate Wrangler with your Cloudflare account.
-2. Create or choose a D1 database named `rp-lite`.
+2. Create or choose a D1 database named `rp-lite` for the default Lite catalog.
 3. Confirm that `wrangler.toml` binds it as `D1`.
-4. Review `[vars]`, especially `Proxy`, `T`, `LT`, `I`, and `Moon`.
-5. Run:
+4. For `VER=full`, bind the existing Full-compatible database as `DB` and confirm its `database_name` and `database_id`.
+5. Review `[vars]`, especially `VER`, `Proxy`, `T`, `LT`, `I`, and `Moon`.
+6. Run:
 
 ```sh
 npm ci --include=dev
@@ -142,7 +144,7 @@ npm run cf:deploy
 
 `npm run cf:deploy` builds the project, generates or reuses an 8-character alphanumeric production password containing both letters and digits, writes it to Cloudflare Secret `P`, and deploys the Worker. The local copy is stored in `.wrangler/production-password`; keep that file private, back it up securely, or rotate the secret if it is lost or exposed. A production deployment without `P` cannot authenticate the administrator.
 
-The Worker name is `rp-lite` and the expected D1 database name is `rp-lite`. Cloudflare account and plan limits still apply to request bodies, Worker CPU/memory, subrequests, response time, and streaming.
+The Worker name is `rp-lite`. The default Lite database is normally `rp-lite` bound as `D1`; `VER=full` additionally requires the Full database bound as `DB`. Cloudflare account and plan limits still apply to request bodies, Worker CPU/memory, subrequests, response time, and streaming.
 
 ## Configuration
 
@@ -156,7 +158,9 @@ The Worker name is `rp-lite` and the expected D1 database name is `rp-lite`. Clo
 | `I` | `/favicon.png` | Favicon path or URL. |
 | `Moon` | `sky` | `sky` enables the dark theme and `gone` enables the light theme. Both themes use `#FA8072` for path text. |
 | `P` | Unset in production | Admin password. `master-users` is injected only by local launchers; production uses a generated Secret. |
-| `D1` | Required binding | The only supported metadata store. There is no KV fallback. |
+| `VER` | `lite` | `lite` uses the writable catalog in `D1`; `full` reads the existing Full catalog from `DB`. |
+| `D1` | Required binding | Default writable Lite catalog store. There is no KV fallback. |
+| `DB` | Required for `VER=full` | Read-only Full-compatible catalog store. It is never initialized or written by this edition. |
 
 Example:
 
@@ -236,7 +240,7 @@ Subtitle requests are fetched upstream by the Worker with URL and redirect valid
 | `npm run local` | Build, inject `master-users`, and start the local Worker on `RP_HTTP_PORT` (default `12067`). |
 | `npm run dev` | Build and run the development Worker workflow. |
 | `npm run build` | Run Astro/TypeScript checks and build for Cloudflare. |
-| `npm test` | Run the Miniflare smoke suite for auth, independent D1 storage, proxying, subtitles, sizes, and i18n. |
+| `npm test` | Run the Miniflare smoke suite for auth, isolated `D1`/`DB` storage, proxying, subtitles, sizes, and i18n. |
 | `npm run preview` | Start the built Worker with `P=master-users`. |
 | `npm run cf:deploy` | Build, generate/reuse the production password, write Secret `P`, and deploy. |
 
@@ -248,7 +252,7 @@ Run `npm run build` and `npm test` after changes.
 src/
   components/Browser.astro       Browser, players, size probes, progress UI
   layouts/SiteShell.astro        Shared shell, branding, theme, home disclaimer
-  lib/catalog.ts                 Independent D1 catalog and public projection
+  lib/catalog.ts                 Lite `D1` and Full-compatible `DB` catalog projection
   lib/cloudflare.ts              Worker variables and bindings
   lib/upstream.ts                Public URL validation and safe fetches
   lib/locales.ts                 Language detection and UI strings
@@ -260,14 +264,14 @@ scripts/local.mjs                Local launcher
 scripts/deploy.mjs               Production password and deploy helper
 scripts/smoke-test.mjs           Integration tests
 public/                          Favicon and subtitle font assets
-wrangler.toml                    Worker, variables, and D1 binding
+wrangler.toml                    Worker, variables, and D1 bindings (`D1`, `DB`)
 ```
 
 ## Tests
 
-The smoke suite creates its own fixture catalog and verifies that the independent schema is used and that legacy Full-table objects and records remain untouched. It also covers authentication, cookie lifetime, proxy modes, v2/v5 routing, three ordered subtitle/LRC tracks, audio metadata behavior, visitor-size URLs, language selection, and home-only disclaimer rendering.
+The smoke suite verifies the binding boundary: Full fixtures are created only in `DB`, Full requests never touch the default `D1` database, and existing Full-table objects and records remain read-only. It also covers authentication, cookie lifetime, proxy modes, v2/v5 routing, three ordered subtitle/LRC tracks, audio metadata behavior, visitor-size URLs, language selection, and home-only disclaimer rendering.
 
-The intended compatibility boundary is explicit: RP-Lite is the writable, independent edition; **RP-Lite-Compat** is the separate read-only edition for an existing Full database.
+The compatibility boundary is explicit: the default Lite catalog is writable through `D1`, while the existing Full database is read-only through `DB` and can never be written by RP-Lite-Compat.
 
 ## License
 

@@ -96,7 +96,7 @@ async function smoke(bindings, run) {
     modules,
     modulesRoot: root,
     compatibilityDate: "2026-11-10",
-    d1Databases: ["D1"],
+    d1Databases: ["D1", "DB"],
     bindings,
     outboundService: async (request) => {
       upstreamCalls.push({
@@ -145,7 +145,7 @@ async function smoke(bindings, run) {
   };
 
   try {
-    await run({ request, login, db: await instance.getD1Database("D1"), upstreamCalls });
+    await run({ request, login, db: await instance.getD1Database("D1"), fullDb: await instance.getD1Database("DB"), upstreamCalls });
   } finally {
     await instance.dispose();
   }
@@ -204,7 +204,9 @@ await smoke({ Proxy: false, P: localPassword, T: "RP Test", LT: "Library", I: "/
   assert.match(home, />Library<\/a>/);
   assert.match(home, /Disclaimer and copyright notices/);
   assert.match(home, /data-moon="sky"/);
-  assert.match(home, /--rp-path:\s*#B8ADC0/i);
+  assert.match(home, /--rp-path:\s*(?:#FA8072|salmon)/i);
+  assert.match(home, /--rp-bg:\s*#3e3e3e/i);
+  assert.match(home, /--rp-audio-accent:\s*#D4A5B5/i);
 
   const setting = await expectStatus(request("/setting"), 200);
   const settingHtml = await setting.text();
@@ -535,26 +537,30 @@ const fullSchemaWithoutSize = "CREATE TABLE rp_pseudo_links (" +
   "lrc TEXT, lrc2 TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)";
 const encodePath = (value) => value.split("/").map(encodeURIComponent).join("/");
 
-await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, login, db }) => {
-  const tables = async () => (await db.prepare(
+await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, login, db, fullDb }) => {
+  const tables = async (database) => (await database.prepare(
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'rp_%' ORDER BY name"
   ).all()).results;
-  assert.deepEqual(await tables(), []);
+  const liteTables = () => tables(db);
+  const fullTables = () => tables(fullDb);
+  assert.deepEqual(await liteTables(), []);
+  assert.deepEqual(await fullTables(), []);
   await expectStatus(request(linksPath), 401);
   await login();
   await expectStatus(request(linksPath, { method: "POST", json: { name: "write.mp4", url: `${upstream}/media/write.mp4` } }), 403);
   await expectStatus(request(deletePath, { method: "POST", json: { id: "first" } }), 403);
-  assert.deepEqual(await tables(), [], "full reads must not create Lite tables");
+  assert.deepEqual(await liteTables(), [], "full reads must not create Lite tables");
   assert.equal((await expectJson(request(linksPath), 200)).items.length, 0);
   assert.equal((await expectJson(request(listPath, { method: "POST", json: { path: "/root" } }), 200)).items.length, 0);
-  assert.deepEqual(await tables(), [], "full catalog reads must remain schema-free before the legacy table exists");
+  assert.deepEqual(await fullTables(), [], "full catalog reads must remain schema-free before the legacy table exists");
+  assert.deepEqual(await liteTables(), [], "full catalog reads must not touch the default D1 binding");
 
   const settingHtml = await (await expectStatus(request("/setting"), 200)).text();
   assert.match(settingHtml, /Full database · Read only/);
   assert.match(settingHtml, /data-readonly=\{String\(readOnly\)\}|data-readonly="true"/);
   assert.doesNotMatch(settingHtml, /id="itemForm"/);
 
-  await db.prepare(fullSchema).run();
+  await fullDb.prepare(fullSchema).run();
   const fixtures = [
     ["first", "[Nekomoe kissaten] 01.mkv", "video", "/root/学生会也有洞", subtitleUrl],
     ["second", "[Sakurato] 01.MP4", "video", "/root/学生会也有洞", null],
@@ -564,7 +570,7 @@ await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, lo
     ["html", "index.html", "html", "/root/学生会也有洞", null],
     ["single", "[Anti-DEI] single.mkv", "video", "/root/Single", null]
   ];
-  await db.batch(fixtures.map(([id, name, kind, folder, sub], index) => db.prepare(
+  await fullDb.batch(fixtures.map(([id, name, kind, folder, sub], index) => fullDb.prepare(
     "INSERT INTO rp_pseudo_links (id,name,path,url,kind,sub,size,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)"
   ).bind(
     id,
@@ -577,9 +583,9 @@ await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, lo
     "2026-01-01T00:00:00.000Z",
     "2026-01-01T00:00:00.000Z"
   )));
-  const schemaBefore = (await db.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results;
-  const rowsBefore = (await db.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results;
-  assert.deepEqual(await tables(), [{ name: "rp_pseudo_links" }]);
+  const schemaBefore = (await fullDb.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results;
+  const rowsBefore = (await fullDb.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results;
+  assert.deepEqual(await fullTables(), [{ name: "rp_pseudo_links" }]);
 
   const catalog = await expectJson(request(linksPath), 200);
   assert.equal(catalog.items.length, 4);
@@ -624,18 +630,26 @@ await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, lo
 
   await expectStatus(request(linksPath, { method: "POST", json: { name: "write.mp4", url: `${upstream}/media/write.mp4` } }), 403);
   await expectStatus(request(deletePath, { method: "POST", json: { id: "first" } }), 403);
-  assert.deepEqual(await tables(), [{ name: "rp_pseudo_links" }], "full mode must not create Lite tables");
-  assert.deepEqual((await db.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results, schemaBefore);
-  assert.deepEqual((await db.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results, rowsBefore);
+  assert.deepEqual(await liteTables(), [], "full mode must not create or alter Lite tables through D1");
+  assert.deepEqual(await fullTables(), [{ name: "rp_pseudo_links" }], "full mode must only use the Full DB binding");
+  assert.deepEqual((await fullDb.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results, schemaBefore);
+  assert.deepEqual((await fullDb.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results, rowsBefore);
 });
 
-await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, login, db }) => {
-  await db.prepare(fullSchemaWithoutSize).run();
-  await db.batch([
+await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, login, db, fullDb }) => {
+  const liteTables = async () => (await db.prepare(
+    "SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'rp_%' ORDER BY name"
+  ).all()).results;
+  const fullTables = async () => (await fullDb.prepare(
+    "SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'rp_%' ORDER BY name"
+  ).all()).results;
+  assert.deepEqual(await liteTables(), []);
+  await fullDb.prepare(fullSchemaWithoutSize).run();
+  await fullDb.batch([
     ["first", "[Nekomoe kissaten] old.mkv", "video", subtitleUrl],
     ["second", "[Sakurato] old.MP4", "video", null],
     ["audio", "[Ani] old.mp3", "audio", subtitleUrl]
-  ].map(([id, name, kind, sub]) => db.prepare(
+  ].map(([id, name, kind, sub]) => fullDb.prepare(
     "INSERT INTO rp_pseudo_links (id,name,path,url,kind,sub,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)"
   ).bind(
     id,
@@ -647,8 +661,8 @@ await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, lo
     "2026-01-01T00:00:00.000Z",
     "2026-01-01T00:00:00.000Z"
   )));
-  const schemaBefore = (await db.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results;
-  const rowsBefore = (await db.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results;
+  const schemaBefore = (await fullDb.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results;
+  const rowsBefore = (await fullDb.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results;
   assert.ok(!schemaBefore.some(({ name }) => name === "size"));
   await login();
   const catalog = await expectJson(request(linksPath), 200);
@@ -658,12 +672,13 @@ await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, lo
   await expectStatus(request(item.url, { headers: { range: "bytes=0-4" } }), 206);
   await expectStatus(request(`/api/public/sub?path=${encodeURIComponent(mapped)}`), 200);
   await expectStatus(request(linksPath, { method: "POST", json: { name: "write.mp4", url: `${upstream}/media/write.mp4` } }), 403);
-  assert.deepEqual((await db.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results, schemaBefore);
-  assert.deepEqual((await db.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results, rowsBefore);
+  assert.deepEqual((await fullDb.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results, schemaBefore);
+  assert.deepEqual((await fullDb.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results, rowsBefore);
   assert.deepEqual(
-    (await db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'rp_%' ORDER BY name").all()).results,
+    await fullTables(),
     [{ name: "rp_pseudo_links" }],
-    "full mode without size must not create or alter Lite tables"
+    "full mode without size must not create or alter Full catalog tables"
   );
+  assert.deepEqual(await liteTables(), [], "full mode without size must not touch the default D1 binding");
 });
 console.log("RP Lite smoke tests passed: auth, lite/full catalogs, proxy, subtitles, and i18n.");

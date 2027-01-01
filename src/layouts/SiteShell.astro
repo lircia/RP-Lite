@@ -34,25 +34,22 @@ const htmlLanguage = cookieLanguage === "zh" ? "zh-CN" : isLanguageCode(cookieLa
   :global(*) { box-sizing: border-box; }
   :global(:root) {
     color-scheme: dark;
-    --rp-path: #B8ADC0;
-    --rp-bg: #18151E;
-    --rp-page-bg:
-      radial-gradient(circle at 14% 8%, rgba(212, 165, 181, 0.12), transparent 31%),
-      radial-gradient(circle at 86% 16%, rgba(184, 169, 217, 0.13), transparent 35%),
-      linear-gradient(135deg, #18151E 0%, #1F1A24 100%);
-    --rp-text: #F5EFF5;
-    --rp-head: rgba(24, 21, 30, 0.74);
-    --rp-head-text: #F5EFF5;
-    --rp-surface: rgba(42, 36, 52, 0.72);
-    --rp-hover: rgba(212, 165, 181, 0.10);
-    --rp-muted: #B8ADC0;
-    --rp-border: rgba(212, 184, 214, 0.16);
-    --rp-input: rgba(255, 255, 255, 0.06);
-    --rp-input-text: #F5EFF5;
-    --rp-input-border: rgba(212, 184, 214, 0.20);
-    --rp-input-focus: rgba(212, 165, 181, 0.18);
-    --rp-input-focus-bg: rgba(255, 255, 255, 0.09);
-    --rp-topbar-shadow: 0 8px 30px rgba(0, 0, 0, 0.22);
+    --rp-path: #FA8072;
+    --rp-bg: #3e3e3e;
+    --rp-page-bg: #3e3e3e;
+    --rp-text: #f7f7f7;
+    --rp-head: #1d1d1d;
+    --rp-head-text: #fff;
+    --rp-surface: #2a2a2a;
+    --rp-hover: #363636;
+    --rp-muted: #bbb;
+    --rp-border: #686868;
+    --rp-input: transparent;
+    --rp-input-text: #fff;
+    --rp-input-border: #747474;
+    --rp-input-focus: #ffffff12;
+    --rp-input-focus-bg: transparent;
+    --rp-topbar-shadow: 0 2px 8px #0005;
     --rp-audio-card: rgba(42, 36, 52, 0.72);
     --rp-audio-border: rgba(212, 184, 214, 0.16);
     --rp-audio-ring: rgba(255, 248, 251, 0.14);
@@ -72,16 +69,16 @@ const htmlLanguage = cookieLanguage === "zh" ? "zh-CN" : isLanguageCode(cookieLa
     --rp-audio-control-border: rgba(212, 184, 214, 0.12);
     --rp-audio-control-hover: rgba(212, 165, 181, 0.12);
     --rp-audio-shadow: 0 16px 40px rgba(0, 0, 0, 0.36);
-    --rp-button-bg: #C793A5;
-    --rp-button-hover: #D6A6B7;
-    --rp-button-text: #1E1822;
-    --rp-button-shadow: 0 8px 20px rgba(199, 147, 165, 0.18);
-    --rp-button-hover-shadow: 0 10px 24px rgba(199, 147, 165, 0.25);
-    --rp-secondary-bg: rgba(255, 255, 255, 0.08);
-    --rp-secondary-border: rgba(212, 184, 214, 0.20);
-    --rp-secondary-text: #EDE5F0;
-    --rp-secondary-hover: rgba(255, 255, 255, 0.13);
-    --rp-focus-ring: rgba(212, 165, 181, 0.62);
+    --rp-button-bg: #3979d9;
+    --rp-button-hover: #3979d9;
+    --rp-button-text: #fff;
+    --rp-button-shadow: none;
+    --rp-button-hover-shadow: none;
+    --rp-secondary-bg: #2a2a2a;
+    --rp-secondary-border: #777;
+    --rp-secondary-text: #fff;
+    --rp-secondary-hover: #2a2a2a;
+    --rp-focus-ring: #9bc5ff;
   }
   :global(html[data-moon="gone"]) {
     color-scheme: light;
