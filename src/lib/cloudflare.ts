@@ -4,6 +4,7 @@ import { env as cloudflareEnv } from "cloudflare:workers";
 export type MoonTheme = "sky" | "gone";
 
 export interface AppEnv {
+  VER: "lite" | "full";
   P?: string;
   D1?: D1Database;
   Proxy: boolean;
@@ -14,6 +15,7 @@ export interface AppEnv {
 }
 
 type RawBindings = {
+  VER?: unknown;
   P?: unknown;
   D1?: unknown;
   Proxy?: unknown;
@@ -49,8 +51,12 @@ function configuredProxy(value: unknown) {
 
 export async function getEnv(_context: APIContext): Promise<AppEnv> {
   const bindings = cloudflareEnv as unknown as RawBindings;
+  const modeValue = bindings.VER ?? import.meta.env.VER;
+  const mode = (typeof modeValue === "string" ? modeValue.trim().toLowerCase() : "") || "lite";
+  if (mode !== "lite" && mode !== "full") throw new Error("VER must be lite or full.");
   const password = bindings.P ?? import.meta.env.P;
   return {
+    VER: mode,
     P: typeof password === "string" ? password : undefined,
     D1: bindings.D1 as D1Database | undefined,
     Proxy: configuredProxy(bindings.Proxy ?? import.meta.env.Proxy),

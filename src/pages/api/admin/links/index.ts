@@ -16,6 +16,7 @@ export const POST: APIRoute = async (context) => {
   if (!sameOrigin(context.request)) return jsonError("Cross-origin admin requests are not allowed.", 403);
   const env = await getEnv(context);
   if (!(await isAdmin(context.request, env))) return jsonError("Admin login is required.", 401);
+  if (env.VER === "full") return jsonError("The full database is read-only.", 403);
 
   const body = await context.request.json().catch(() => null) as Record<string, unknown> | null;
   const input = (key: string) => typeof body?.[key] === "string" ? body[key] : "";

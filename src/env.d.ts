@@ -3,6 +3,7 @@
 /// <reference types="@cloudflare/workers-types" />
 
 interface ImportMetaEnv {
+  readonly VER?: string;
   readonly P?: string;
   readonly Proxy?: string;
   readonly T?: string;

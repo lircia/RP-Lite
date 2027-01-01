@@ -525,4 +525,145 @@ await smoke({ Proxy: true, Moon: "gone", P: localPassword, T: "RP Proxy", LT: "P
   assert.ok(columns.includes("force_movi"));
 });
 
-console.log("RP Lite smoke tests passed: auth, independent D1 catalog, proxy, subtitles, and i18n.");
+const fullSchema = "CREATE TABLE rp_pseudo_links (" +
+  "id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE, url TEXT NOT NULL, kind TEXT NOT NULL, " +
+  "description TEXT, poster TEXT, sub TEXT, embedded_multi INTEGER NOT NULL DEFAULT 0, embedded_player TEXT, " +
+  "lrc TEXT, lrc2 TEXT, size INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)";
+const fullSchemaWithoutSize = "CREATE TABLE rp_pseudo_links (" +
+  "id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE, url TEXT NOT NULL, kind TEXT NOT NULL, " +
+  "description TEXT, poster TEXT, sub TEXT, embedded_multi INTEGER NOT NULL DEFAULT 0, embedded_player TEXT, " +
+  "lrc TEXT, lrc2 TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)";
+const encodePath = (value) => value.split("/").map(encodeURIComponent).join("/");
+
+await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, login, db }) => {
+  const tables = async () => (await db.prepare(
+    "SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'rp_%' ORDER BY name"
+  ).all()).results;
+  assert.deepEqual(await tables(), []);
+  await expectStatus(request(linksPath), 401);
+  await login();
+  await expectStatus(request(linksPath, { method: "POST", json: { name: "write.mp4", url: `${upstream}/media/write.mp4` } }), 403);
+  await expectStatus(request(deletePath, { method: "POST", json: { id: "first" } }), 403);
+  assert.deepEqual(await tables(), [], "full reads must not create Lite tables");
+  assert.equal((await expectJson(request(linksPath), 200)).items.length, 0);
+  assert.equal((await expectJson(request(listPath, { method: "POST", json: { path: "/root" } }), 200)).items.length, 0);
+  assert.deepEqual(await tables(), [], "full catalog reads must remain schema-free before the legacy table exists");
+
+  const settingHtml = await (await expectStatus(request("/setting"), 200)).text();
+  assert.match(settingHtml, /Full database · Read only/);
+  assert.match(settingHtml, /data-readonly=\{String\(readOnly\)\}|data-readonly="true"/);
+  assert.doesNotMatch(settingHtml, /id="itemForm"/);
+
+  await db.prepare(fullSchema).run();
+  const fixtures = [
+    ["first", "[Nekomoe kissaten] 01.mkv", "video", "/root/学生会也有洞", subtitleUrl],
+    ["second", "[Sakurato] 01.MP4", "video", "/root/学生会也有洞", null],
+    ["audio", "[Ani] soundtrack.mp3", "audio", "/root/学生会也有洞", subtitleUrl],
+    ["image", "[LoliHouse] image.jpg", "image", "/root/学生会也有洞", null],
+    ["file", "readme.txt", "file", "/root/学生会也有洞", null],
+    ["html", "index.html", "html", "/root/学生会也有洞", null],
+    ["single", "[Anti-DEI] single.mkv", "video", "/root/Single", null]
+  ];
+  await db.batch(fixtures.map(([id, name, kind, folder, sub], index) => db.prepare(
+    "INSERT INTO rp_pseudo_links (id,name,path,url,kind,sub,size,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)"
+  ).bind(
+    id,
+    name,
+    folder + "/" + name,
+    `${upstream}/media/${id}.mp4`,
+    kind,
+    sub,
+    1000 + index,
+    "2026-01-01T00:00:00.000Z",
+    "2026-01-01T00:00:00.000Z"
+  )));
+  const schemaBefore = (await db.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results;
+  const rowsBefore = (await db.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results;
+  assert.deepEqual(await tables(), [{ name: "rp_pseudo_links" }]);
+
+  const catalog = await expectJson(request(linksPath), 200);
+  assert.equal(catalog.items.length, 4);
+  assert.deepEqual(catalog.items.map(({ name }) => name).sort(), [
+    "[Ani] soundtrack.mp3",
+    "[Nekomoe kissaten] 01.mkv",
+    "[Sakurato] 01.MP4",
+    "[Anti-DEI] single.mkv"
+  ].sort());
+
+  const rootList = await expectJson(request(listPath, { method: "POST", json: { path: "/root" } }), 200);
+  assert.deepEqual(rootList.items.map(({ name }) => name).sort(), ["Single", "学生会也有洞"].sort());
+  const groupedList = await expectJson(request(listPath, {
+    method: "POST",
+    json: { path: "/root/学生会也有洞" }
+  }), 200);
+  assert.deepEqual(groupedList.items.map(({ name }) => name).sort(), [
+    "[Ani] soundtrack.mp3",
+    "[Nekomoe kissaten]",
+    "[Sakurato]"
+  ].sort());
+
+  const mapped = "/root/学生会也有洞/[Nekomoe kissaten]/[Nekomoe kissaten] 01.mkv";
+  const mappedItem = (await expectJson(request(itemPath, { method: "POST", json: { path: mapped } }), 200)).item;
+  assert.equal(mappedItem.path, mapped);
+  assert.match(mappedItem.url, /^\/api\/v5\/video\//);
+  assert.equal(mappedItem.subtitleCount, 1);
+  await expectStatus(request(mappedItem.url, { headers: { range: "bytes=0-4" } }), 206);
+  const subtitle = await expectStatus(request(`/api/public/sub?path=${encodeURIComponent(mapped)}`), 200);
+  assert.match(await subtitle.text(), /Track 1/);
+  await expectStatus(request(encodePath(mapped.slice(5))), 200);
+  await expectStatus(request(encodePath("/Single/[Anti-DEI] single.mkv")), 200);
+  await expectStatus(request(encodePath("/学生会也有洞/[LoliHouse] image.jpg")), 403);
+  await expectStatus(request(encodePath("/学生会也有洞/[Nekomoe kissaten] 01.mkv")), 403);
+
+  const audioItem = (await expectJson(request(itemPath, {
+    method: "POST",
+    json: { path: "/root/学生会也有洞/[Ani] soundtrack.mp3" }
+  }), 200)).item;
+  assert.equal(audioItem.sub, false, "full-mode audio keeps the legacy behavior of ignoring sub");
+  await expectStatus(request(audioItem.url, { headers: { range: "bytes=0-4" } }), 206);
+
+  await expectStatus(request(linksPath, { method: "POST", json: { name: "write.mp4", url: `${upstream}/media/write.mp4` } }), 403);
+  await expectStatus(request(deletePath, { method: "POST", json: { id: "first" } }), 403);
+  assert.deepEqual(await tables(), [{ name: "rp_pseudo_links" }], "full mode must not create Lite tables");
+  assert.deepEqual((await db.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results, schemaBefore);
+  assert.deepEqual((await db.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results, rowsBefore);
+});
+
+await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, login, db }) => {
+  await db.prepare(fullSchemaWithoutSize).run();
+  await db.batch([
+    ["first", "[Nekomoe kissaten] old.mkv", "video", subtitleUrl],
+    ["second", "[Sakurato] old.MP4", "video", null],
+    ["audio", "[Ani] old.mp3", "audio", subtitleUrl]
+  ].map(([id, name, kind, sub]) => db.prepare(
+    "INSERT INTO rp_pseudo_links (id,name,path,url,kind,sub,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)"
+  ).bind(
+    id,
+    name,
+    `/root/旧版/${name}`,
+    `${upstream}/media/${id}.mp4`,
+    kind,
+    sub,
+    "2026-01-01T00:00:00.000Z",
+    "2026-01-01T00:00:00.000Z"
+  )));
+  const schemaBefore = (await db.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results;
+  const rowsBefore = (await db.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results;
+  assert.ok(!schemaBefore.some(({ name }) => name === "size"));
+  await login();
+  const catalog = await expectJson(request(linksPath), 200);
+  assert.equal(catalog.items.length, 3);
+  const mapped = "/root/旧版/[Nekomoe kissaten]/[Nekomoe kissaten] old.mkv";
+  const item = (await expectJson(request(itemPath, { method: "POST", json: { path: mapped } }), 200)).item;
+  await expectStatus(request(item.url, { headers: { range: "bytes=0-4" } }), 206);
+  await expectStatus(request(`/api/public/sub?path=${encodeURIComponent(mapped)}`), 200);
+  await expectStatus(request(linksPath, { method: "POST", json: { name: "write.mp4", url: `${upstream}/media/write.mp4` } }), 403);
+  assert.deepEqual((await db.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results, schemaBefore);
+  assert.deepEqual((await db.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results, rowsBefore);
+  assert.deepEqual(
+    (await db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'rp_%' ORDER BY name").all()).results,
+    [{ name: "rp_pseudo_links" }],
+    "full mode without size must not create or alter Lite tables"
+  );
+});
+console.log("RP Lite smoke tests passed: auth, lite/full catalogs, proxy, subtitles, and i18n.");

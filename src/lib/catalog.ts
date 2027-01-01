@@ -1,5 +1,6 @@
 import type { AppEnv } from "./cloudflare";
-import { isMovi, normalizeRootPath, reservedMountPath, type PseudoKind } from "./mount-path";
+import { fullVideoTag, groupFullVideos, virtualGroups } from "./full-database";
+import { isMovi, normalizeRootPath, parentPath, reservedMountPath, type PseudoKind } from "./mount-path";
 import { publicHttpUrl } from "./upstream";
 
 export type VideoPathVersion = "v2" | "v5";
@@ -26,6 +27,17 @@ type CatalogRow = {
   subtitle_url?: string | null;
   subtitle_urls?: string | null;
   force_movi?: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type FullCatalogRow = {
+  id: string;
+  name: string;
+  path: string;
+  url: string;
+  kind: PseudoKind;
+  sub?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -103,6 +115,66 @@ function subtitleUrls(serialized?: string | null, legacy?: string | null) {
   return legacy?.trim() ? [legacy.trim()] : [];
 }
 
+async function fullSelectedColumns(db: D1Database) {
+  const result = await db.prepare("PRAGMA table_info(rp_pseudo_links)").all<{ name?: string }>();
+  const columns = new Set((result.results ?? []).map(({ name }) => name).filter((name): name is string => Boolean(name)));
+  return [
+    "id", "name", "path", "url", "kind", "sub", "created_at", "updated_at",
+    ...(columns.has("size") ? ["size"] : [])
+  ].join(", ");
+}
+
+function mapFullRow(row: FullCatalogRow): CatalogItem {
+  const { folder } = folderFromPath(row.path);
+  return {
+    id: row.id,
+    folder,
+    name: row.name,
+    path: row.path,
+    url: row.url,
+    kind: row.kind,
+    subtitles: row.kind === "video" && row.sub?.trim() ? [row.sub.trim()] : [],
+    forceMovi: false,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+async function readFullCatalog(env: AppEnv, folder?: string) {
+  const db = requireDatabase(env);
+  try {
+    const selected = await fullSelectedColumns(db);
+    const statement = folder
+      ? db.prepare(
+          "SELECT " + selected + " FROM rp_pseudo_links " +
+          "WHERE kind IN ('video', 'audio') AND path >= ? AND path < ? ORDER BY path"
+        ).bind("/root/" + folder + "/", "/root/" + folder + "/" + "\uffff")
+      : db.prepare(
+          "SELECT " + selected + " FROM rp_pseudo_links " +
+          "WHERE kind IN ('video', 'audio') ORDER BY path"
+        );
+    const result = await statement.all<FullCatalogRow>();
+    return (result.results ?? []).map(mapFullRow);
+  } catch (error) {
+    if (/no such table:\s*(?:main\.)?rp_pseudo_links/i.test(String(error))) return [];
+    throw error;
+  }
+}
+
+async function readFullItem(env: AppEnv, path: string) {
+  const db = requireDatabase(env);
+  try {
+    const selected = await fullSelectedColumns(db);
+    const row = await db.prepare(
+      "SELECT " + selected + " FROM rp_pseudo_links WHERE kind IN ('video', 'audio') AND path = ? LIMIT 1"
+    ).bind(path).first<FullCatalogRow>();
+    return row ? mapFullRow(row) : null;
+  } catch (error) {
+    if (/no such table:\s*(?:main\.)?rp_pseudo_links/i.test(String(error))) return null;
+    throw error;
+  }
+}
+
 async function readCatalog(env: AppEnv, folder?: string) {
   const db = requireDatabase(env);
   await ensureCatalog(db);
@@ -146,11 +218,18 @@ function folderFromPath(path: string) {
 }
 
 export async function allItems(env: AppEnv): Promise<CatalogItem[]> {
+  if (env.VER === "full") {
+    const items = await readFullCatalog(env);
+    return visible(groupFullVideos(items));
+  }
   return visible(await readCatalog(env));
 }
 
 export async function itemsUnder(env: AppEnv, path: string): Promise<CatalogItem[]> {
   const key = normalizeRootPath(path);
+  if (env.VER === "full") {
+    return (await allItems(env)).filter((item) => item.path === key || item.path.startsWith(key + "/"));
+  }
   const { folder } = folderFromPath(key);
   if (key === "/root") return visible(await readCatalog(env, ""));
   const exact = await readCatalog(env, folder);
@@ -160,6 +239,16 @@ export async function itemsUnder(env: AppEnv, path: string): Promise<CatalogItem
 export async function getItem(env: AppEnv, path: string) {
   const key = normalizeRootPath(path);
   if (key === "/root" || reservedMountPath(key)) return null;
+  if (env.VER === "full") {
+    const original = await readFullItem(env, key);
+    const parent = parentPath(key);
+    if (original && !fullVideoTag(original)) return original;
+    if (!original && !virtualGroups.has(parent.slice(parent.lastIndexOf("/") + 1))) return null;
+    // Byte-range requests need the physical parent and its possible virtual children.
+    const physicalDir = original ? parent : parentPath(parent);
+    const folder = physicalDir.slice("/root/".length);
+    return groupFullVideos(await readFullCatalog(env, folder)).find((item) => item.path === key) ?? null;
+  }
   const { folder, name } = folderFromPath(key);
   if (!name) return null;
   const items = await readCatalog(env, folder);

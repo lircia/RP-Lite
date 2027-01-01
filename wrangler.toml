@@ -3,6 +3,7 @@ compatibility_date = "2026-11-10"
 keep_vars = true
 
 [vars]
+VER = "lite"
 Proxy = "false"
 T = "Lite"
 LT = "Lite"

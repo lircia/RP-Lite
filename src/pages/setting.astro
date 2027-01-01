@@ -6,6 +6,7 @@ import { languages } from "@lib/locales";
 
 const env = await getEnv(Astro);
 const loggedIn = await isAdmin(Astro.request, env);
+const readOnly = env.VER === "full";
 Astro.response.headers.set("cache-control", "no-store");
 ---
 
@@ -33,7 +34,8 @@ Astro.response.headers.set("cache-control", "no-store");
           <button id="openDrawer" aria-haspopup="dialog" data-i18n="mounted">Mounted items</button>
           <nav id="folderTrail" aria-label="Current folder"></nav>
         </div>
-        <form id="itemForm" class="panel">
+        {readOnly ? <p class="panel" data-i18n="readOnly">Full database · Read only</p> : (
+          <form id="itemForm" class="panel">
           <div class="fields">
             <label><span data-i18n="name">Name</span><input name="name" required maxlength="180" placeholder="video.mp4" /></label>
             <label class="wide"><span data-i18n="subfolder">Subfolder (optional)</span><input name="folder" placeholder="Season 1" /><output id="destination">/</output></label>
@@ -50,9 +52,10 @@ Astro.response.headers.set("cache-control", "no-store");
           </div>
           <button type="submit" data-i18n="create">Add item</button>
         </form>
+        )}
         <section id="contents" class="panel" aria-label="Mounted items"></section>
         <p id="formStatus" role="status"></p>
-        <dialog id="mountDrawer" aria-labelledby="drawerTitle">
+        <dialog id="mountDrawer" data-readonly={String(readOnly)} aria-labelledby="drawerTitle">
           <header><h2 id="drawerTitle" data-i18n="mounted">Mounted items</h2><button id="closeDrawer" type="button" data-i18n="close">Close</button></header>
           <div id="mountTree"></div>
         </dialog>
@@ -69,6 +72,7 @@ Astro.response.headers.set("cache-control", "no-store");
     const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector);
     const drawer = find<HTMLDialogElement>("#mountDrawer");
     const form = find<HTMLFormElement>("#itemForm");
+    const readOnly = drawer?.dataset.readonly === "true";
     const status = find("#formStatus");
     const rootPath = "/root";
     const newFolder = (path: string): Folder => ({ path, folders: new Map(), files: [] });
@@ -168,7 +172,7 @@ Astro.response.headers.set("cache-control", "no-store");
         row.replaceChildren(itemLink(item), element("small", t(item.kind)));
         if (item.h5) row.appendChild(element("small", t("h5")));
         if (item.subtitleCount) row.appendChild(element("small", `${t("subtitles")}: ${item.subtitleCount}`));
-        row.appendChild(button(t("delete"), async () => {
+        if (!readOnly) row.appendChild(button(t("delete"), async () => {
           if (!confirm(t("deleteConfirm"))) return;
           try {
             const response = await post("/api/admin/links/delete", { id: item.id });
