@@ -562,16 +562,17 @@ await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, lo
 
   await fullDb.prepare(fullSchema).run();
   const fixtures = [
-    ["first", "[Nekomoe kissaten] 01.mkv", "video", "/root/学生会也有洞", subtitleUrl],
-    ["second", "[Sakurato] 01.MP4", "video", "/root/学生会也有洞", null],
-    ["audio", "[Ani] soundtrack.mp3", "audio", "/root/学生会也有洞", subtitleUrl],
-    ["image", "[LoliHouse] image.jpg", "image", "/root/学生会也有洞", null],
-    ["file", "readme.txt", "file", "/root/学生会也有洞", null],
-    ["html", "index.html", "html", "/root/学生会也有洞", null],
-    ["single", "[Anti-DEI] single.mkv", "video", "/root/Single", null]
+    ["first", "[Nekomoe kissaten] 01.mkv", "video", "/root/学生会也有洞", subtitleUrl, null, null],
+    ["second", "[Sakurato] 01.MP4", "video", "/root/学生会也有洞", null, null, null],
+    ["audio", "[Ani] soundtrack.mp3", "audio", "/root/学生会也有洞", null, subtitleUrl, subtitleUrl2],
+    ["image", "[LoliHouse] image.jpg", "image", "/root/学生会也有洞", null, null, null],
+    ["file", "readme.txt", "file", "/root/学生会也有洞", null, null, null],
+    ["html", "index.html", "html", "/root/学生会也有洞", null, null, null],
+    ["single", "[Anti-DEI] single.mkv", "video", "/root/Single", null, null, null]
   ];
-  await fullDb.batch(fixtures.map(([id, name, kind, folder, sub], index) => fullDb.prepare(
-    "INSERT INTO rp_pseudo_links (id,name,path,url,kind,sub,size,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)"
+  await fullDb.batch(fixtures.map(([id, name, kind, folder, sub, lrc, lrc2], index) => fullDb.prepare(
+    "INSERT INTO rp_pseudo_links (id,name,path,url,kind,sub,lrc,lrc2,size,created_at,updated_at) " +
+    "VALUES (?,?,?,?,?,?,?,?,?,?,?)"
   ).bind(
     id,
     name,
@@ -579,6 +580,8 @@ await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, lo
     `${upstream}/media/${id}.mp4`,
     kind,
     sub,
+    lrc,
+    lrc2,
     1000 + index,
     "2026-01-01T00:00:00.000Z",
     "2026-01-01T00:00:00.000Z"
@@ -625,7 +628,13 @@ await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, lo
     method: "POST",
     json: { path: "/root/学生会也有洞/[Ani] soundtrack.mp3" }
   }), 200)).item;
-  assert.equal(audioItem.sub, false, "full-mode audio keeps the legacy behavior of ignoring sub");
+  assert.equal(audioItem.sub, true, "full-mode audio must expose its LRC tracks");
+  assert.equal(audioItem.subtitleCount, 2);
+  const lyricA = await expectStatus(request(`/api/public/sub?path=${encodeURIComponent(audioItem.path)}&track=0`), 200);
+  assert.match(await lyricA.text(), /Track 1/);
+  const lyricB = await expectStatus(request(`/api/public/sub?path=${encodeURIComponent(audioItem.path)}&track=1`), 200);
+  assert.match(await lyricB.text(), /Track 2/);
+  await expectStatus(request(`/api/public/sub?path=${encodeURIComponent(audioItem.path)}&track=2`), 404);
   await expectStatus(request(audioItem.url, { headers: { range: "bytes=0-4" } }), 206);
 
   await expectStatus(request(linksPath, { method: "POST", json: { name: "write.mp4", url: `${upstream}/media/write.mp4` } }), 403);
@@ -646,11 +655,12 @@ await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, lo
   assert.deepEqual(await liteTables(), []);
   await fullDb.prepare(fullSchemaWithoutSize).run();
   await fullDb.batch([
-    ["first", "[Nekomoe kissaten] old.mkv", "video", subtitleUrl],
-    ["second", "[Sakurato] old.MP4", "video", null],
-    ["audio", "[Ani] old.mp3", "audio", subtitleUrl]
-  ].map(([id, name, kind, sub]) => fullDb.prepare(
-    "INSERT INTO rp_pseudo_links (id,name,path,url,kind,sub,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)"
+    ["first", "[Nekomoe kissaten] old.mkv", "video", subtitleUrl, null, null],
+    ["second", "[Sakurato] old.MP4", "video", null, null, null],
+    ["audio", "[Ani] old.mp3", "audio", null, subtitleUrl, subtitleUrl2]
+  ].map(([id, name, kind, sub, lrc, lrc2]) => fullDb.prepare(
+    "INSERT INTO rp_pseudo_links (id,name,path,url,kind,sub,lrc,lrc2,created_at,updated_at) " +
+    "VALUES (?,?,?,?,?,?,?,?,?,?)"
   ).bind(
     id,
     name,
@@ -658,6 +668,8 @@ await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, lo
     `${upstream}/media/${id}.mp4`,
     kind,
     sub,
+    lrc,
+    lrc2,
     "2026-01-01T00:00:00.000Z",
     "2026-01-01T00:00:00.000Z"
   )));
@@ -671,6 +683,12 @@ await smoke({ VER: "full", Proxy: true, P: localPassword }, async ({ request, lo
   const item = (await expectJson(request(itemPath, { method: "POST", json: { path: mapped } }), 200)).item;
   await expectStatus(request(item.url, { headers: { range: "bytes=0-4" } }), 206);
   await expectStatus(request(`/api/public/sub?path=${encodeURIComponent(mapped)}`), 200);
+  const oldAudio = (await expectJson(request(itemPath, {
+    method: "POST",
+    json: { path: "/root/旧版/[Ani] old.mp3" }
+  }), 200)).item;
+  assert.equal(oldAudio.subtitleCount, 2);
+  await expectStatus(request(`/api/public/sub?path=${encodeURIComponent(oldAudio.path)}&track=1`), 200);
   await expectStatus(request(linksPath, { method: "POST", json: { name: "write.mp4", url: `${upstream}/media/write.mp4` } }), 403);
   assert.deepEqual((await fullDb.prepare("PRAGMA table_info(rp_pseudo_links)").all()).results, schemaBefore);
   assert.deepEqual((await fullDb.prepare("SELECT * FROM rp_pseudo_links ORDER BY id").all()).results, rowsBefore);

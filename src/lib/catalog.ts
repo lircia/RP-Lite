@@ -38,6 +38,8 @@ type FullCatalogRow = {
   url: string;
   kind: PseudoKind;
   sub?: string | null;
+  lrc?: string | null;
+  lrc2?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -125,12 +127,20 @@ async function fullSelectedColumns(db: D1Database) {
   const columns = new Set((result.results ?? []).map(({ name }) => name).filter((name): name is string => Boolean(name)));
   return [
     "id", "name", "path", "url", "kind", "sub", "created_at", "updated_at",
+    ...(columns.has("lrc") ? ["lrc"] : []),
+    ...(columns.has("lrc2") ? ["lrc2"] : []),
     ...(columns.has("size") ? ["size"] : [])
   ].join(", ");
 }
 
 function mapFullRow(row: FullCatalogRow): CatalogItem {
   const { folder } = folderFromPath(row.path);
+  const lyricUrls = [row.lrc, row.lrc2]
+    .map((value) => value?.trim())
+    .filter((value): value is string => Boolean(value));
+  const subtitles = row.kind === "audio"
+    ? (lyricUrls.length ? lyricUrls : row.sub?.trim() ? [row.sub.trim()] : [])
+    : row.sub?.trim() ? [row.sub.trim()] : [];
   return {
     id: row.id,
     folder,
@@ -138,7 +148,7 @@ function mapFullRow(row: FullCatalogRow): CatalogItem {
     path: row.path,
     url: row.url,
     kind: row.kind,
-    subtitles: row.kind === "video" && row.sub?.trim() ? [row.sub.trim()] : [],
+    subtitles,
     forceMovi: false,
     createdAt: row.created_at,
     updatedAt: row.updated_at
